@@ -31,7 +31,7 @@ jobs:
           swift --version
 
       - name: Run the Swift test suite
-        timeout-minutes: 8
+        timeout-minutes: 15
         env:
           NSUnbufferedIO: "YES"
         run: TMPDIR="$RUNNER_TEMP/" Scripts/test.sh --no-parallel

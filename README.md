@@ -62,7 +62,7 @@ In Simplified Chinese, the inspector flags the duplicate invoice and offers an a
 
 ## Evaluation
 
-[macOS CI](https://github.com/Airposd/DocFlow/actions/workflows/ci.yml) runs the Swift tests and builds the release app on pushes and pull requests to `main`. It verifies the local signature on the app and an extracted copy of the ZIP. To rerun the checks locally, use `Scripts/test.sh` and `Scripts/build.sh`.
+[macOS CI](https://github.com/Airposd/DocFlow/actions/workflows/ci.yml) runs on pushes and pull requests to `main`. It runs the Swift tests serially on an Intel Mac, builds the release app and checks the ad-hoc signatures on the app and a copy extracted from the ZIP. To repeat these checks locally, run `Scripts/test.sh --no-parallel` and `Scripts/build.sh`.
 
 The built-in rules selected the correct category for **45 of 50** supported fictional documents. Five received no suggestion. None of the ten unrelated documents matched. These results describe a controlled test set. See the [benchmark method, timings and remaining checks](VERIFICATION.md#evaluation-with-90-synthetic-documents).
 
