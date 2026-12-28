@@ -156,3 +156,25 @@ import Testing
     #expect(w.library.hashes.isEmpty)
     #expect(w.library.queue == [item])
 }
+
+@Test func pendingDownloadBlocksPreviewAndRuleReread() throws {
+    let f = try Sample(), w = try f.workspace()
+    let pdf = Fiction.pdf("Northlyn Print Studio")
+    try pdf.write(to: f.source)
+    try w.connect(f.inbox, central: false)
+    try w.add(f.source)
+    let version = try #require(w.library.queue.first?.version)
+    let marker = f.source.appendingPathExtension("part")
+    try Data("in progress".utf8).write(to: marker)
+    #expect(throws: Problem.self) { try version.contents() }
+    let rule = Rule(category: "Printing", folder: "Printing", conditions: [.init(.text, "Northlyn")])
+    try w.setRules([rule])
+    let blocked = try #require(w.library.queue.first)
+    #expect(blocked.issue != nil)
+    #expect(blocked.suggestion.category != "Printing")
+    try f.fm.removeItem(at: marker)
+    #expect(try version.contents() == pdf)
+    try w.setRules([rule])
+    #expect(w.library.queue.first?.suggestion.category == "Printing")
+    #expect(try w.moves.history().isEmpty)
+}

@@ -159,6 +159,7 @@ package func canonicalFolder(_ url: URL) throws -> URL {
 extension FileVersion {
     package func contents() throws -> Data {
         guard stamp.size <= Self.contentLimit else { throw Problem("Over the 100 MB preview and extraction limit.") }
+        try DownloadMarker.check(url.path)
         let loaded = try Self.load(url, expected: stamp, retainingContents: true)
         guard loaded.version == self, let data = loaded.contents else {
             throw Problem("The document changed. Review the new version.")
