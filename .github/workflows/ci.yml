@@ -31,7 +31,11 @@ jobs:
           swift --version
 
       - name: Run the Swift test suite
-        run: TMPDIR="$RUNNER_TEMP/" Scripts/test.sh
+        timeout-minutes: 8
+        env:
+          NSUnbufferedIO: "YES"
+        run: TMPDIR="$RUNNER_TEMP/" Scripts/test.sh --no-parallel
 
       - name: Build the release app and verify signatures
+        if: ${{ !cancelled() }}
         run: TMPDIR="$RUNNER_TEMP/" Scripts/build.sh
