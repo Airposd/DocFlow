@@ -1,5 +1,7 @@
 # DocFlow for macOS
 
+[![macOS CI](https://github.com/Airposd/DocFlow/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Airposd/DocFlow/actions/workflows/ci.yml)
+
 DocFlow is a native macOS menu bar app that suggests names and folders for your documents. Preview the file, see why it matched, then edit, approve or reject the suggestion. **Nothing moves until you approve it.**
 
 [Build from source](#build-from-source) · [Watch the demo](#demo) · [Test results](VERIFICATION.md) · [MIT licence](LICENSE)
@@ -59,6 +61,8 @@ In Simplified Chinese, the inspector flags the duplicate invoice and offers an a
 </details>
 
 ## Evaluation
+
+[macOS CI](https://github.com/Airposd/DocFlow/actions/workflows/ci.yml) runs the Swift tests and builds the release app on pushes and pull requests to `main`. It verifies the local signature on the app and an extracted copy of the ZIP. To rerun the checks locally, use `Scripts/test.sh` and `Scripts/build.sh`.
 
 The built-in rules selected the correct category for **45 of 50** supported fictional documents. Five received no suggestion. None of the ten unrelated documents matched. These results describe a controlled test set. See the [benchmark method, timings and remaining checks](VERIFICATION.md#evaluation-with-90-synthetic-documents).
 
