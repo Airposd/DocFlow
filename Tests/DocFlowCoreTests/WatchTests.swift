@@ -1,0 +1,158 @@
+import Foundation
+import Testing
+@testable import DocFlowCore
+
+@Test func independentDepthAndOptionalScan() throws {
+    let f = try Sample(), w = try f.workspace()
+    let child = f.inbox.appending(path: "Child")
+    let other = f.output.appending(path: "Child")
+    for folder in [child, other] {
+        try f.fm.createDirectory(at: folder, withIntermediateDirectories: false)
+        try Data("old".utf8).write(to: folder.appending(path: "old.pdf"))
+    }
+    try w.connect(f.inbox, central: false)
+    try w.connect(f.output, central: false)
+    let first = w.library.sources[0].id
+    try w.depth(first, recursive: true)
+    try w.poll()
+    try w.poll()
+    #expect(w.library.queue.isEmpty)
+    #expect(w.library.hashes.isEmpty)
+    for folder in [child, other] { try Data("arrival".utf8).write(to: folder.appending(path: "new.pdf")) }
+    try w.poll()
+    try w.poll()
+    #expect(w.library.queue.count == 1)
+    try w.scan(first)
+    #expect(w.library.queue.count == 3)
+}
+
+@Test func restartOverlapsDuplicatesAndOwnMoves() throws {
+    let f = try Sample(), w = try f.workspace()
+    try w.connect(f.output, central: true)
+    try w.connect(f.dir, central: false)
+    try w.depth(w.library.sources[0].id, recursive: true)
+    try w.connect(f.inbox, central: false)
+    let temp = f.inbox.appending(path: "file.pdf.part")
+    try Data("fictional".utf8).write(to: temp)
+    try w.poll()
+    let dest = f.inbox.appending(path: "copy.pdf")
+    try f.fm.moveItem(at: temp, to: dest)
+    try w.poll()
+    let restored = try f.workspace()
+    try Data("fictional lab".utf8).write(to: dest)
+    try restored.poll()
+    #expect(restored.library.queue.isEmpty)
+    try restored.poll()
+    let first = try #require(restored.library.queue.first)
+    #expect(!first.duplicate)
+    #expect(restored.library.hashes.count == 1)
+    try restored.scan(restored.library.sources[1].id)
+    #expect(restored.library.queue.count == 2)
+    #expect(restored.library.queue.allSatisfy { $0.duplicate })
+    let ready = try #require(restored.library.queue.first)
+    let action = try restored.perform(restored.propose(ready, relative: "Filed.pdf"))
+    try restored.poll()
+    try restored.poll()
+    #expect(restored.library.queue.count == 1)
+    try restored.perform(restored.undo(action.id))
+    try restored.poll()
+    try restored.poll()
+    #expect(restored.library.queue.count == 1)
+    try Data("distinct".utf8).write(to: f.output.appending(path: "copy.pdf"))
+    try restored.poll()
+    try restored.poll()
+    #expect(restored.library.queue.last?.duplicate == false)
+}
+
+@Test func consentGatesAllReadsForEachCloudItem() throws {
+    let s = try Sample(), w = try s.workspace()
+    try w.connect(s.inbox, central: false)
+    try Data("copy".utf8).write(to: s.inbox.appending(path: "second.pdf"))
+    var fetched = [URL]()
+    w.availability = { _, _ in .unknown }
+    w.materialize = { fetched.append($0) }
+    try w.scan(w.library.sources[0].id)
+    #expect(w.library.queue.count == 2)
+    #expect(w.library.queue.allSatisfy { $0.version == nil })
+    #expect(w.library.hashes.isEmpty && fetched.isEmpty)
+    let chosen = try #require(w.library.queue.first)
+    try w.download(chosen)
+    #expect(fetched == [chosen.url])
+    #expect(w.library.hashes.count == 1)
+    #expect(w.library.queue.filter { $0.version == nil }.count == 1)
+    #expect(try w.moves.history().isEmpty)
+}
+
+@Test func oldFilesAndPausedDownloadsStayOutOfAnalysis() throws {
+    let f = try Sample(), w = try f.workspace()
+    try w.connect(f.inbox, central: false)
+    try Data("edit to preexisting item".utf8).write(to: f.source)
+    let arriving = f.inbox.appending(path: "future.pdf")
+    let part = f.inbox.appending(path: "future.pdf.part")
+    try Data("draft".utf8).write(to: arriving)
+    try Data("download".utf8).write(to: part)
+    for _ in 0..<3 { try w.poll() }
+    #expect(w.library.hashes.isEmpty && w.library.queue.isEmpty)
+    try f.fm.removeItem(at: part)
+    try Data("complete".utf8).write(to: arriving)
+    try w.poll()
+    try w.poll()
+    #expect(w.library.queue.map(\.url) == [arriving])
+    try w.scan(w.library.sources[0].id)
+    #expect(w.library.queue.count == 2)
+}
+
+@Test func reducingDepthRemovesOnlyUncoveredItems() throws {
+    let f = try Sample(), w = try f.workspace()
+    let child = f.inbox.appending(path: "Child")
+    try f.fm.createDirectory(at: child, withIntermediateDirectories: false)
+    try w.connect(f.inbox, central: false)
+    let id = w.library.sources[0].id
+    try w.depth(id, recursive: true)
+    try Data("work".utf8).write(to: child.appending(path: "new.pdf"))
+    try w.scan(id)
+    #expect(w.library.queue.count == 2)
+    try w.depth(id, recursive: false)
+    #expect(w.library.queue.map(\.url) == [f.source])
+}
+
+@Test func explicitScanReconcilesRenamedAndMissingFilesWithinItsOwnScope() throws {
+    let f = try Sample(), w = try f.workspace()
+    let removed = f.inbox.appending(path: "removed.pdf")
+    let elsewhere = f.output.appending(path: "independent.pdf")
+    try Data("unrelated".utf8).write(to: elsewhere)
+    try Data("removed".utf8).write(to: removed)
+    try w.connect(f.inbox, central: false)
+    try w.connect(f.output, central: false)
+    let inbox = w.library.sources[0].id
+    try w.scan(inbox)
+    try w.scan(w.library.sources[1].id)
+    let other = try #require(w.library.queue.first { $0.url == elsewhere })
+    let newName = f.inbox.appending(path: "renamed.pdf")
+    try f.fm.moveItem(at: f.source, to: newName)
+    try f.fm.removeItem(at: removed)
+    try w.scan(inbox)
+    #expect(Set(w.library.queue.map(\.url)) == [newName, elsewhere])
+    #expect(w.library.queue.contains(other))
+    let reopened = try f.workspace()
+    try reopened.poll()
+    #expect(Set(reopened.library.queue.map(\.url)) == [newName, elsewhere])
+    #expect(try reopened.moves.history().isEmpty)
+}
+
+@Test func pendingDownloadStopsRetryAndProviderFetch() throws {
+    let f = try Sample(), w = try f.workspace()
+    try w.connect(f.inbox, central: false)
+    w.availability = { _, _ in .online }
+    var fetched = false
+    w.materialize = { _ in fetched = true }
+    try w.scan(w.library.sources[0].id)
+    let item = try #require(w.library.queue.first)
+    try Data("partial".utf8).write(to: f.source.appendingPathExtension("part"))
+    #expect(throws: Problem.self) { try w.download(item) }
+    #expect(!fetched)
+    w.availability = { _, _ in .local }
+    #expect(throws: Problem.self) { try w.add(f.source) }
+    #expect(w.library.hashes.isEmpty)
+    #expect(w.library.queue == [item])
+}
