@@ -10,7 +10,7 @@ DocFlow is a native macOS menu bar app that suggests names and folders for your 
 
 DocFlow reads PDFs, images, Word documents and PowerPoint slides on your Mac. It uses Apple Vision for OCR and ordered rules for classification. You choose which folders to watch. There is no default access to Downloads.
 
-> **Development preview.** Build locally and try the fictional samples below. Testing with live cloud providers, external drives and revoked permissions is still pending.
+> **Development preview.** Build locally and try the fictional samples below. The [release checks](VERIFICATION.md#release-checks) cover iCloud Drive, a second APFS volume and interrupted moves. Physical drive testing, macOS privacy revocation and distribution signing remain open.
 
 ## Build from source
 
@@ -65,6 +65,10 @@ In Simplified Chinese, the inspector flags the duplicate invoice and offers an a
 [macOS CI](https://github.com/Airposd/DocFlow/actions/workflows/ci.yml) runs on pushes and pull requests to `main`. It runs the Swift tests serially on an Intel Mac, builds the release app and checks the ad-hoc signatures on the app and a copy extracted from the ZIP. To repeat these checks locally, run `Scripts/test.sh --no-parallel` and `Scripts/build.sh`.
 
 The built-in rules selected the correct category for **45 of 50** supported fictional documents. Five received no suggestion. None of the ten unrelated documents matched. These results describe a controlled test set. See the [benchmark method, timings and remaining checks](VERIFICATION.md#evaluation-with-90-synthetic-documents).
+
+To compare Finder and DocFlow yourself, run `swift Scripts/finder-trial.swift` in Terminal with an empty DocFlow setup. The script generates matching fictional invoices in separate temporary folders, times four rounds and checks every filename and file's contents. You review and move the files yourself.
+
+To check the release package locally, run `Scripts/notarize.sh --check`. It builds and verifies a separate ad-hoc signed copy with hardened runtime enabled. It leaves your local app untouched and sends nothing to Apple. See [distribution signing](VERIFICATION.md#distribution-signing) for the separate submission step.
 
 ## Using the queue
 

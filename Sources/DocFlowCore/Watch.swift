@@ -1,6 +1,18 @@
 import Darwin
 import Foundation
 
+extension FileStamp {
+    func acceptsDownload(_ current: FileStamp) -> Bool {
+        if self == current { return true }
+        // iCloud can round sub-microsecond dates when a placeholder becomes local.
+        // Only this transition gets a tolerance. Move and undo still compare exact stamps.
+        return cloudOnly && !current.cloudOnly && id.device == current.id.device &&
+            id.inode == current.id.inode && size == current.size &&
+            id.created == current.id.created && abs(id.nanos - current.id.nanos) < 1_000 &&
+            modified == current.modified && abs(nanos - current.nanos) < 1_000
+    }
+}
+
 package enum Availability: String, Codable, Sendable {
     case local, online, unknown
 
@@ -173,9 +185,9 @@ extension Workspace {
         merge(incoming)
     }
 
-    func process(_ url: URL, consent: FileID? = nil) throws -> Review {
+    func process(_ url: URL, consent: FileStamp? = nil) throws -> Review {
         let stamp = try FileStamp.inspect(url)
-        if let consent, stamp.id != consent { throw Problem("The selected document changed. Review again.") }
+        if let consent, !consent.acceptsDownload(stamp) { throw Problem("The selected document changed. Review again.") }
         try DownloadMarker.check(url.path)
         let status = availability(url, stamp)
         if status != .local && consent == nil {
@@ -211,8 +223,16 @@ extension Workspace {
             throw Problem("This download request is out of date.")
         }
         try DownloadMarker.check(item.url.path)
+        // Hold the selected inode so it cannot be reused during a provider fetch.
+        let fd = open(item.url.path, O_EVTONLY | O_NOFOLLOW_ANY | O_CLOEXEC)
+        guard fd >= 0 else { throw systemError("Cannot inspect \(item.url.lastPathComponent)") }
+        defer { close(fd) }
+        var info = stat()
+        guard fstat(fd, &info) == 0, try FileStamp(info) == stamp else {
+            throw Problem("This download request is out of date.")
+        }
         try materialize(item.url)
-        let downloaded = try process(item.url, consent: stamp.id)
+        let downloaded = try process(item.url, consent: stamp)
         merge([downloaded])
         if let stamp = downloaded.stamp { markSeen(item.url, stamp: stamp) }
         try save()

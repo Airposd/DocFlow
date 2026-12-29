@@ -46,6 +46,35 @@ import Testing
     #expect(w.library.queue.count == 1)
 }
 
+@Test(.enabled(if: geteuid() != 0))
+func lostFolderAccessBlocksApprovalWhileOtherWatchContinues() throws {
+    let f = try Sample(), w = try f.workspace()
+    let other = f.dir.appending(path: "Other")
+    try f.fm.createDirectory(at: other, withIntermediateDirectories: false)
+    try w.connect(f.inbox, central: false)
+    try w.connect(other, central: false)
+    try w.connect(f.output, central: true)
+    try w.add(f.source)
+    let plan = try w.propose(#require(w.library.queue.first), relative: f.target)
+    let first = w.library.sources[0].id
+    let arrival = other.appending(path: "New.pdf")
+    let permissions = try #require(f.fm.attributesOfItem(atPath: f.inbox.path)[.posixPermissions] as? NSNumber)
+    try f.fm.setAttributes([.posixPermissions: 0], ofItemAtPath: f.inbox.path)
+    defer { try? f.fm.setAttributes([.posixPermissions: permissions], ofItemAtPath: f.inbox.path) }
+    try Fiction.pdf("Invoice #3100").write(to: arrival)
+    try w.poll()
+    try w.poll()
+    #expect(w.offline == [first])
+    #expect(w.library.queue.contains { $0.url == arrival && $0.version != nil })
+    #expect(throws: Problem.self) { try w.perform(plan, confirmed: true) }
+    #expect(try w.moves.history().isEmpty)
+    #expect(try f.fm.contentsOfDirectory(atPath: f.output.path).isEmpty)
+    try f.fm.setAttributes([.posixPermissions: permissions], ofItemAtPath: f.inbox.path)
+    try w.poll()
+    #expect(w.offline.isEmpty)
+    #expect(try Data(contentsOf: f.source) == Data("fictional lab".utf8))
+}
+
 @Test func staleGrantAndCloudConsentFailClosed() throws {
     let f = try Sample(), w = try f.workspace()
     try w.connect(f.inbox, central: false)

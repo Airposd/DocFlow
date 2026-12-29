@@ -1,6 +1,6 @@
 # Local verification report
 
-This is a development build for macOS 14 or newer. All file operations used disposable fictional inputs. The release checks involving real cloud services, external volumes and macOS permission revocation are open.
+This is a development build for macOS 14 or newer. All document tests used disposable fictional inputs. The [release checks](#release-checks) distinguish live services, simulated conditions and tests that still need equipment or credentials.
 
 ## Reproduction
 
@@ -8,11 +8,11 @@ Test machine — Apple M3, macOS 27.3, arm64, Apple Swift 6.4, Command Line Tool
 
 | Check | Observed result |
 | --- | --- |
-| `Scripts/test.sh` | 56 tests passed with no failures, including seven unfinished download checks. |
+| `Scripts/test.sh --no-parallel` | 59 tests passed with no failures, including seven unfinished download checks. |
 | `Scripts/build.sh` | Release compilation and local ad-hoc signing passed. The script strips local debug paths before signing. |
 | `codesign --verify --strict --verbose=2` | Passed for the staged bundle and a new extraction of each ZIP. Ordinary verification also passed for the loose app under Documents. |
 | `Scripts/demo.sh` | The two renders had identical SHA-256 digests. The five frames show a lab edit, approval, blocked invoice and verified restore after reopening the database. |
-| `plutil -lint` and `bash -n` | The app property list, entitlements and three shell scripts passed. |
+| `plutil -lint` and `bash -n` | The app property list, entitlements, localisations and four shell scripts passed. |
 
 The repeat run used a clean source archive and a separate build directory. The Command Line Tools linker issued missing search-path warnings for optional developer library and framework directories. Compilation, linking and test execution still succeeded.
 
@@ -60,9 +60,9 @@ All 600 files were flagged as duplicates. Rescanning preserved the queue, no fil
 
 | Milestone | Verified locally | Limits |
 | --- | --- | --- |
-| 1 · Safe moves | Rename and restore preserve bytes. Stale reviews, reused names, replaced files or parents, invalid paths, link redirects and a simulated volume mismatch stop before rename. Recovery tests construct before, after, undo and ambiguous journal states. | Process termination was simulated through persisted states. A physical drive disconnect during a rename was not tested. |
+| 1 · Safe moves | Rename and restore preserve bytes. Stale reviews, reused names, replaced files or parents, invalid paths, link redirects and cross-volume moves stop before rename. Recovery passed after forced process termination before and after both rename operations. | A physical drive disconnect during a rename was not tested. |
 | 2 · Native review | Launched the app and exercised an isolated ad-hoc signed copy with a separate sandbox identifier. Chose folders through macOS, inspected the PDF, edited the suggested lab name, approved, hit a pre-existing invoice conflict, rejected it, quit, reopened and undid the lab move. All three original hashes matched. | The menu bar item is implemented. Opening a closed window from that item, system permission denial and OS-level revocation were not exercised. No Developer ID or notarisation. |
-| 3 · Monitoring | Tested independent depths, a later opt-in scan, paused downloads, restarts, parent and child overlap, different content under the same name, a disconnected watch and suppression of moves and undo. The running GUI detected a fresh duplicate and excluded it from batch approval by default. | A stub provider recorded a single authorised download out of two pending items. Unknown, shared and changed locations were injected. No live cloud download, sharing change or external disk test. |
+| 3 · Monitoring | Tested independent depths, a later opt-in scan, paused downloads, restarts, parent and child overlap, different content under the same name, a disconnected watch and suppression of moves and undo. The running GUI detected a fresh duplicate and excluded it from batch approval by default. | The live iCloud Drive test used an unshared folder. Unknown and shared locations were simulated. |
 | 4 · Reading | PDFKit and real Vision OCR read text, scanned and mixed PDFs with a numbered scanned page, PNG, JPEG and HEIC. The HEIF extension was exercised with HEIC bytes. Both Open XML fixtures included two original images linked from the document and cropped using source rectangles. The parser recovered the cropped code and the later image. Locked, blank and broken inputs produced review errors. | Fixtures are synthetic. Third-party Office applications, uncommon image codecs, encrypted Office files and every possible document layout were not tested. |
 | 5 · Suggestions | All five primary labels, filename and text evidence, all/any conditions, priority reversal, alternatives and waiting for cloud consent were tested. A synthetic private marker was absent from the SQLite file after analysis. | The rules are deterministic and English-oriented. The benchmark below is a small controlled exercise. |
 | 6 · Batches | The 20-file case moved 19 and kept one conflict pending. Undo restored 18 and required confirmation for the edited item. Its latest bytes survived confirmation. Two competing proposals were held. The app also completed and undid a manually selected duplicate. | Provider warnings were simulated. A file replaced by an editor doing an atomic save stays blocked when identity cannot be verified. |
@@ -109,9 +109,48 @@ The table reports median and nearest-rank 95th percentile in milliseconds from i
 | JPEG | 6 | 71.2 / 86.5 | 77.9 / 83.7 |
 | HEIC | 6 | 96.2 / 103.3 | 91.9 / 94.5 |
 
+## Release checks
+
+These local checks ran on 29 December 2026 for version 0.1.0. The cloud, volume and interruption probes ran against DocFlowCore in separate processes. The interface trial used a sandboxed copy of the app with its own bundle identifier and database.
+
+### iCloud Drive
+
+The test created two fictional PDFs in a temporary, unshared iCloud Drive folder. Both were readable locally. After upload and eviction, a fresh scan and two polls left both online with no content hashes. Authorising one download produced one suggestion and no move. The other document stayed online through the move and undo. Moving the selected PDF out of iCloud and restoring it each required separate confirmation. Both files matched the originals before cleanup.
+
+The first trial exposed two problems. iCloud rounded timestamps during download, causing a valid selection to fail. A separate test showed that an edit during a fetch could be analysed under the earlier consent. DocFlow now holds the selected file open for metadata checks and compares device, inode, size, creation time and modification time. Only an online-to-local transition allows timestamp differences below one microsecond within the same second. Move and undo still require exact checks.
+
+On the successful repeat, one download took about 0.85 s and the saved suggestion was ready after 0.87 s from the same start. These figures include probe overhead and exclude window rendering. Run `Scripts/test.sh --filter 'downloadConsentDoesNotFollowEditsOrReplacements|cloudTimestampRoundingAppliesOnlyDuringDownload|consentGatesAllReadsForEachCloudItem'` to exercise the local regressions without contacting iCloud.
+
+### Storage, permissions and interruption
+
+- **Second volume.** Two folders on a mounted APFS disk image supported approval and undo with identical bytes. A proposal crossing from the image to the host volume stopped before creating a subfolder. After a forced quit just after a rename, the image was detached before recovery. Both folders showed as offline. Reattaching the image revealed one intact copy and an action marked for inspection. Recovery did not retry the move.
+- **Permissions.** Removing POSIX access to a temporary inbox blocked a pending approval with no move or history entry. The other watch processed a new document. Restoring access brought the first watch back online. Run `Scripts/test.sh --filter lostFolderAccessBlocksApprovalWhileOtherWatchContinues` as a non-root user. In the app, removing one watch also left the other usable.
+- **Interruptions.** A test worker stopped after writing its journal entry. Killing it before or after the rename left one copy with the original SHA-256 digest in all four move and undo cases. The recovered states were `failed` and `moved` for filing, then `moved` and `undone` for undo. In four further trials, a competing edit or newly occupied destination blocked the action without losing either file. A separate writer can still race the final source check.
+
+### Finder comparison
+
+Both methods filed the same two sets of three invoices. All 12 output paths and SHA-256 digests matched, and all four inboxes were empty. Each DocFlow round included a scan, one edited name approved individually and a batch of two. Finder used three individual renames and a move between prepared tabs.
+
+| Automated UI time | Set 1 | Set 2 | Total |
+| --- | ---: | ---: | ---: |
+| Finder | 7.830 s | 7.646 s | 15.476 s |
+| DocFlow | 4.215 s | 5.071 s | 9.286 s |
+
+**No people took part in this trial.** The totals sum input commands and their accessibility readbacks, including automation overhead. They exclude setup, pauses between commands and the final hash comparison. Interrupted Finder attempts were discarded and repeated after resetting and verifying the input files. These numbers cannot establish a human time saving.
+
+For a human trial, run `swift Scripts/finder-trial.swift` with a fresh DocFlow setup. Use only the generated folders and wait for each start prompt before scanning or filing. The order is Finder then DocFlow for set 1, reversed for set 2. The timer includes review and corrections. The script checks the complete trial folder before each round and on completion. Disconnect the temporary folders afterwards. Report participant count and per-method totals with any time-saving claim.
+
+### Distribution signing
+
+`Scripts/notarize.sh --check` built a clean temporary copy, applied an ad-hoc signature with hardened runtime and verified a fresh extraction of the ZIP. The local development executable and ZIP had identical hashes before and after the check. No app was submitted.
+
+An isolated script test used stand-ins for the signing identity and Apple services. Missing credentials, a rejected submission, an invalid ticket and a failed distribution check all stopped the script. A simulated acceptance produced a test ZIP and a repeat refused to overwrite it. These simulations verified script behaviour only.
+
+For an authorised release, use a **Developer ID Application** identity and a preconfigured `notarytool` Keychain profile. Set `DOCFLOW_SIGN_IDENTITY` to the uppercase certificate fingerprint shown by `security find-identity -v -p codesigning` and `DOCFLOW_NOTARY_PROFILE` to the profile name. Keep credentials out of the repository. Only `Scripts/notarize.sh --submit` sends the signed archive to [Apple’s notary service](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution). The script waits for acceptance, staples the ticket to the app, repackages it, then checks the extracted signature, ticket and distribution policy before saving `dist/DocFlow-0.1.0-notarized.zip`.
+
 ### Outstanding release checks
 
-- Measure human time with matched fictional sets. Alternate which method goes first. Include review and corrections, verify final paths and bytes, and compare equivalent correct outcomes. Report the number of participants and calculate the percentage as `100 × (Finder seconds − DocFlow seconds) / Finder seconds`. There is no measured time-saving claim here.
-- On authorised test accounts, check local, evicted and unknown provider states, decline both downloads then approve one. Check that the second remains online. Test cloud-to-local and shared-folder changes in both directions. Measure cloud wait and first visible suggestion separately. Provider detection uses macOS signals, filesystem attributes and path hints. Unrecognised sync products or nonstandard sharing can escape detection.
-- On disposable drives, verify two folders on a single external volume, a cross-volume refusal and a disconnected volume during recovery. Test a revoked folder grant independently of another active watch. Exercise forced quits around rename and concurrent writes by other apps. The operating system enforces exclusive destination creation. A separate process can still race the last source check.
-- Before distributing a binary, verify signing and notarisation, then repeat privacy checks outside File Provider storage. Keep databases, raw logs, personal paths, bookmarks, private documents and unreviewed screenshots out of the repository.
+- Repeat the storage checks on a disposable physical drive and test revocation in macOS Privacy & Security. No physical external drive was connected and system settings were left unchanged.
+- Test authorised shared-folder transitions and other providers. Unrecognised sync services and nonstandard sharing can escape detection. Measure time to a visible suggestion in the sandboxed app.
+- Run the matched trial with people before claiming time savings.
+- A Developer ID Application certificate was unavailable. Complete signing, notarisation, stapling and distribution checks before shipping a binary. Repeat the privacy review outside synced storage and exclude private paths, bookmarks, documents, databases and raw logs.

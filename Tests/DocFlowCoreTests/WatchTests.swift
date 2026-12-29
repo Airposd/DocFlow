@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import Testing
 @testable import DocFlowCore
@@ -81,6 +82,46 @@ import Testing
     #expect(w.library.hashes.count == 1)
     #expect(w.library.queue.filter { $0.version == nil }.count == 1)
     #expect(try w.moves.history().isEmpty)
+}
+
+@Test func downloadConsentDoesNotFollowEditsOrReplacements() throws {
+    for replacement in [false, true] {
+        let f = try Sample(), w = try f.workspace()
+        try w.connect(f.inbox, central: false)
+        w.availability = { _, _ in .unknown }
+        try w.add(f.source)
+        let item = try #require(w.library.queue.first)
+        w.materialize = { url in
+            try Data("different document".utf8).write(to: url, options: replacement ? .atomic : [])
+        }
+        #expect(throws: Problem.self) { try w.download(item) }
+        #expect(w.library.hashes.isEmpty)
+        #expect(w.library.queue == [item])
+        #expect(try w.moves.history().isEmpty)
+    }
+}
+
+@Test func cloudTimestampRoundingAppliesOnlyDuringDownload() throws {
+    let f = try Sample()
+    var info = stat()
+    try #require(lstat(f.source.path, &info) == 0)
+    info.st_flags |= UInt32(SF_DATALESS)
+    info.st_birthtimespec.tv_nsec = 907_518_516
+    info.st_mtimespec.tv_nsec = 907_571_058
+    let online = try FileStamp(info)
+    info.st_flags &= ~UInt32(SF_DATALESS)
+    let local = try FileStamp(info)
+    info.st_birthtimespec.tv_nsec += 109
+    info.st_mtimespec.tv_nsec += 19
+    let rounded = try FileStamp(info)
+    #expect(online.acceptsDownload(rounded))
+    #expect(!local.acceptsDownload(rounded))
+    #expect(rounded != local)
+    info.st_mtimespec.tv_nsec += 1_000
+    #expect(try !online.acceptsDownload(FileStamp(info)))
+    info.st_mtimespec.tv_nsec -= 1_000
+    info.st_ino &+= 1
+    #expect(try !online.acceptsDownload(FileStamp(info)))
 }
 
 @Test func oldFilesAndPausedDownloadsStayOutOfAnalysis() throws {
