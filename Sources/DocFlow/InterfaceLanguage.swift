@@ -33,7 +33,7 @@ enum InterfaceLanguage: String, CaseIterable {
             return "\(labels)符合你的「\(suggestion.category)」规则。"
         }
         if suggestion.reason.hasPrefix("Recognised "), suggestion.reason.hasSuffix(" in the filename or document.") {
-            let title = (suggestion.name as NSString).deletingPathExtension
+            let title = suggestion.reason.dropFirst("Recognised ".count).dropLast(" in the filename or document.".count)
             return "在文件名或文档中识别出「\(title)」。"
         }
         return string(suggestion.reason)

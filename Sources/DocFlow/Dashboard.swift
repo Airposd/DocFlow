@@ -55,12 +55,15 @@ struct Dashboard: View {
             .navigationSubtitle(subtitle)
             .toolbar {
                 ToolbarItemGroup(placement: .primaryAction) {
-                    if model.busy && !model.loading { ProgressView().controlSize(.small) }
+                    if let progress = model.progress, !model.loading {
+                        ProgressView().controlSize(.small).accessibilityLabel(Text(progress))
+                    }
                     if model.section == .review, !model.items.isEmpty, model.library.central != nil {
                         scanMenu
                         Button("Review batch", systemImage: "checklist") { model.batchPresented = true }
                             .labelStyle(.titleAndIcon)
                             .help("Review batch")
+                            .disabled(model.destinationOffline)
                     }
                     if selectedItem != nil {
                         Button {
@@ -155,7 +158,12 @@ struct Dashboard: View {
             if !model.offline.isEmpty {
                 Button("Reconnect folders", systemImage: "exclamationmark.triangle") { model.section = .folders }
             }
-            Label(model.status, systemImage: "lock.shield").lineLimit(1).truncationMode(.middle)
+            if model.analysing && model.library.settling && !model.busy &&
+                (model.section != .review || !model.items.isEmpty) {
+                ProgressView("Checking documents…").controlSize(.small)
+            } else {
+                Label(model.progress ?? model.status, systemImage: "lock.shield").lineLimit(1).truncationMode(.middle)
+            }
             Spacer(minLength: 8)
             if let central = model.library.central {
                 Label(central.url.lastPathComponent, systemImage: "folder")
@@ -173,6 +181,7 @@ struct Dashboard: View {
         Menu("Scan existing files", systemImage: "doc.text.magnifyingglass") {
             ForEach(model.library.sources) { folder in
                 Button(folder.url.path) { model.scan(folder) }
+                    .disabled(model.offline.contains(folder.id))
             }
         }
         .accessibilityLabel("Scan existing files")
@@ -198,12 +207,24 @@ struct Dashboard: View {
                 .frame(width: 350)
                 .padding(.top, 8)
             }
+        } else if model.items.isEmpty, let progress = model.progress {
+            ProgressView(progress)
+        } else if model.items.isEmpty && model.library.sources.allSatisfy({ model.offline.contains($0.id) }) {
+            ContentUnavailableView {
+                Label("Watching paused", systemImage: "folder.badge.questionmark")
+            } description: {
+                Text("Reconnect a watched folder to check for new documents.")
+            } actions: {
+                Button("Open Folders") { model.section = .folders }
+            }
         } else if model.items.isEmpty && model.section == .online {
             ContentUnavailableView {
                 Label("No pending downloads", systemImage: "icloud")
             } description: {
                 Text("Cloud files appear here for your permission before downloading.")
             }
+        } else if model.items.isEmpty && model.analysing && model.library.settling {
+            ProgressView("Checking documents…")
         } else if model.items.isEmpty {
             ContentUnavailableView {
                 Label("No documents to review", systemImage: "tray")
@@ -221,7 +242,9 @@ struct Dashboard: View {
                 .accessibilityLabel(model.section == .online ? "Cloud files" : "Documents to review")
                 .listStyle(.inset)
                 .frame(minWidth: 180, idealWidth: 232, maxWidth: 250)
-                if let item = selectedItem {
+                if let item = selectedItem, model.sourceOffline(item) {
+                    ContentUnavailableView("Source folder unavailable", systemImage: "folder.badge.questionmark")
+                } else if let item = selectedItem {
                     DocumentPreview(item: item).id(item.id)
                 } else {
                     ContentUnavailableView("Select a document", systemImage: "doc")
@@ -337,6 +360,7 @@ private struct Folders: View {
                             .toggleStyle(.checkbox)
                             Spacer()
                             Button("Scan existing files") { model.scan(source) }
+                                .disabled(model.offline.contains(source.id))
                         }
                     }
                     .padding(.vertical, 4)
@@ -410,7 +434,11 @@ private struct History: View {
                 Text(source.lastPathComponent + "  →  " + target.deletingLastPathComponent().lastPathComponent)
                     .font(.callout).textSelection(.enabled)
                 MovePaths(source: source, destination: target.path)
-                if let note = action.note {
+                if action.phase == .pending || action.phase == .undoing {
+                    Label("Reconnect the folders to check this interrupted action. DocFlow won’t repeat it.",
+                          systemImage: "exclamationmark.triangle")
+                        .font(.callout)
+                } else if let note = action.note {
                     Label(model.language.message(note), systemImage: "info.circle")
                         .font(.callout)
                 }

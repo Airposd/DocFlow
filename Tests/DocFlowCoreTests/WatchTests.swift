@@ -219,3 +219,123 @@ import Testing
     #expect(w.library.queue.first?.suggestion.category == "Printing")
     #expect(try w.moves.history().isEmpty)
 }
+
+@Test func replacementWatchRetiresStaleSuggestionsUntilOptInScan() throws {
+    let f = try Sample(), w = try f.workspace()
+    try w.connect(f.inbox, central: false)
+    try w.connect(f.output, central: false)
+    try w.add(f.source)
+    let other = f.output.appending(path: "other.pdf")
+    try Data("independent".utf8).write(to: other)
+    try w.add(other)
+    let untouched = try #require(w.library.queue.last)
+    let id = w.library.sources[0].id
+    let old = f.dir.appending(path: "Old")
+    try f.fm.moveItem(at: f.inbox, to: old)
+    try f.fm.createDirectory(at: f.inbox, withIntermediateDirectories: false)
+    try Data("replacement".utf8).write(to: f.source)
+    try w.poll()
+    #expect(w.offline == [id])
+    try w.connect(f.inbox, central: false)
+    try w.poll()
+    try w.poll()
+    #expect(w.library.queue == [untouched])
+    #expect(w.library.hashes.count == 2)
+    try w.scan(id)
+    let replacement = try #require(w.library.queue.last)
+    #expect(replacement.version == (try FileVersion.read(f.source)))
+    #expect(try Data(contentsOf: old.appending(path: f.source.lastPathComponent)) == Data("fictional lab".utf8))
+}
+
+@Test func atomicSavesToExistingAndDismissedDocumentsStayQuiet() throws {
+    let f = try Sample(), w = try f.workspace()
+    try w.connect(f.inbox, central: false)
+    let saved = f.inbox.appending(path: "Notes.pdf")
+    try Fiction.pdf("COMP4129 Lecture 12").write(to: saved)
+    try w.poll()
+    try w.poll()
+    try w.reject(#require(w.library.queue.first).id)
+    for file in [f.source, saved] {
+        try Fiction.pdf("COMP4129 Lecture 13").write(to: file, options: .atomic)
+        try w.poll()
+        try w.poll()
+    }
+    #expect(w.library.queue.isEmpty)
+    try w.scan(w.library.sources[0].id)
+    #expect(w.library.queue.count == 2)
+}
+
+@Test func rapidArrivalsEditsRenamesAndRemovalSettleOnlyOnce() throws {
+    let f = try Sample(), w = try f.workspace()
+    try w.connect(f.inbox, central: false)
+    let scratch = f.inbox.appending(path: "Saving.pdf")
+    try Data().write(to: scratch)
+    try w.poll()
+    try Data("partial".utf8).write(to: scratch)
+    try w.poll()
+    try f.fm.removeItem(at: scratch)
+    let staged = f.output.appending(path: "temp.pdf")
+    for i in 1...20 {
+        try Fiction.pdf("COMP4128 Lecture \(i)").write(to: staged)
+        try f.fm.moveItem(at: staged, to: f.inbox.appending(path: "slide\(i).pdf"))
+    }
+    try w.poll()
+    let last = f.inbox.appending(path: "slide20.pdf")
+    try Fiction.pdf("COMP4128 Lecture 21").write(to: last, options: .atomic)
+    try w.poll()
+    #expect(w.library.queue.count == 19)
+    let restarted = try f.workspace()
+    try restarted.poll()
+    let batch = restarted.library.queue
+    #expect(batch.count == 20)
+    #expect(batch.last?.suggestion.name == "COMP4128 – Lecture 21.pdf")
+    for _ in 0..<4 { try restarted.poll() }
+    #expect(restarted.library.queue == batch)
+    #expect(try restarted.moves.history().isEmpty)
+}
+
+@Test func temporaryDownloadBundlesNeverExposeNestedFiles() throws {
+    let f = try Sample(), w = try f.workspace()
+    try w.connect(f.inbox, central: false)
+    try w.depth(w.library.sources[0].id, recursive: true)
+    let partial = f.inbox.appending(path: "Lecture.pdf.download")
+    try f.fm.createDirectory(at: partial, withIntermediateDirectories: false)
+    let inside = partial.appending(path: "Lecture.pdf")
+    try Fiction.pdf("COMP4128 Lecture 5").write(to: inside)
+    try Data("editing".utf8).write(to: f.inbox.appending(path: "~$draft.docx"))
+    try w.poll()
+    try w.poll()
+    #expect(w.library.queue.isEmpty)
+    try f.fm.moveItem(at: inside, to: f.inbox.appending(path: "Finished.pdf"))
+    try w.poll()
+    try w.poll()
+    #expect(w.library.queue.map { $0.url.lastPathComponent } == ["Finished.pdf"])
+}
+
+@Test func aMixedBurstPublishesSmallPDFsBeforeOCRAndRechecksDeferredFiles() throws {
+    let s = try Sample(), w = try s.workspace()
+    try w.connect(s.inbox, central: false)
+    try w.connect(s.output, central: true)
+    let scan = s.inbox.appending(path: "a-scan.png")
+    let note = s.inbox.appending(path: "z-note.pdf")
+    try Fiction.picture("Invoice 8824").write(to: scan)
+    try Fiction.pdf("COMP5108 Lecture 6").write(to: note)
+    try w.poll()
+    #expect(w.library.queue.isEmpty)
+    try w.poll()
+    #expect(w.library.queue.map(\.url) == [note])
+    #expect(w.library.settling)
+    let resumed = try s.workspace()
+    try resumed.poll()
+    #expect(resumed.library.queue.map(\.url) == [note, scan])
+    #expect(!resumed.library.settling)
+    let gone = s.inbox.appending(path: "gone.jpg")
+    try Data([1, 2, 3]).write(to: gone)
+    try Fiction.pdf("Invoice 78912").write(to: s.inbox.appending(path: "receipt.pdf"))
+    try resumed.poll()
+    try resumed.poll()
+    try s.fm.removeItem(at: gone)
+    try resumed.poll()
+    #expect(resumed.library.queue.count == 3 && !resumed.library.queue.contains { $0.url == gone })
+    #expect(try resumed.moves.history().isEmpty)
+}

@@ -29,6 +29,7 @@ package struct MoveRequest: Sendable {
     let undo: UUID?
     let locations: [Location]
     var review: Review?
+    var edits = [UUID: DraftEdit]()
 }
 
 func directoryID(_ url: URL) throws -> FileID {
@@ -84,8 +85,13 @@ package final class Moves {
     }
 
     static func validComponent(_ part: String) -> Bool {
-        !part.isEmpty && !part.hasPrefix(".") && !part.contains(":") && part.utf8.count <= 255 &&
+        !part.isEmpty && !part.hasPrefix(".") && !part.contains(":") && part.utf8.count <= NAME_MAX &&
         part.rangeOfCharacter(from: .controlCharacters) == nil && part == part.trimmingCharacters(in: .whitespaces)
+    }
+
+    static func validExtension(_ name: String, original: String) -> Bool {
+        let ext = "." + original.lowercased()
+        return name.lowercased().hasSuffix(ext) && !name.lowercased().hasSuffix(ext + ext)
     }
 
     package func prepare(file: FileVersion, root: URL, relative: String, undo: Action? = nil) throws -> MoveRequest {
@@ -101,7 +107,7 @@ package final class Moves {
             validPath = parts.allSatisfy(Self.validComponent)
         }
         guard root.isFileURL, file.url.isFileURL, validPath, let name = parts.last,
-              (name as NSString).pathExtension.lowercased() == file.url.pathExtension.lowercased() else {
+              undo != nil || Self.validExtension(name, original: file.url.pathExtension) else {
             throw Problem("Use a relative path and keep the file extension. Avoid empty, hidden or invalid names.")
         }
         let rootID = try directoryID(root)
@@ -128,6 +134,9 @@ package final class Moves {
         let target = root.appending(path: relative, directoryHint: .notDirectory)
         var info = stat()
         if lstat(target.path, &info) == 0 {
+            if undo != nil {
+                throw Problem("The original name is in use. Check the original folder in Finder, then retry Undo when the name is free.", nameConflict: true)
+            }
             throw Problem("That name is taken or unavailable. Choose another name.", nameConflict: true)
         }
         guard errno == ENOENT else { throw Problem("Cannot check this destination. Check folder access.") }
@@ -235,14 +244,19 @@ package final class Moves {
         (try? FileVersion.read(url, expected: file.stamp))?.hash == file.hash
     }
 
-    package func recover() throws {
+    package func recover(whenAccessible: (Action) -> Bool = { _ in true }) throws {
         for var action in try history() where [.pending, .undoing].contains(action.phase) {
+            // An unmounted folder also reports ENOENT. It cannot prove a file is absent.
+            guard whenAccessible(action) else { continue }
             let undo = action.phase == .undoing
             let source = action.expected.url
             let target = undo ? action.original.url : action.target
             var info = stat()
             func absent(_ url: URL) -> Bool { lstat(url.path, &info) != 0 && errno == ENOENT }
-            if matches(target, action.expected), absent(source) {
+            if let parent = action.originalParent,
+               (try? directoryID(action.original.url.deletingLastPathComponent())) != parent {
+                action.phase = .attention
+            } else if matches(target, action.expected), absent(source) {
                 action.phase = undo ? .undone : .moved
             } else if matches(source, action.expected), absent(target) {
                 action.phase = undo ? .moved : .failed

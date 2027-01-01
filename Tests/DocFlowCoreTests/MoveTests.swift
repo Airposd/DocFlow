@@ -123,7 +123,14 @@ func undoRestoresOriginalSpellingAfterReopen(_ name: String) throws {
     let f = try Sample(), e = try f.engine()
     let action = try e.execute(f.plan(e), confirmed: true)
     try Data("other".utf8).write(to: f.source)
-    #expect(throws: Error.self) { try e.prepareUndo(action.id) }
+    #expect {
+        try e.prepareUndo(action.id)
+    } throws: { error in
+        guard let problem = error as? Problem else { return false }
+        return problem.nameConflict && problem.message.contains("Finder") && problem.message.contains("Undo")
+    }
+    #expect(try String(contentsOf: f.source) == "other")
+    #expect(try String(contentsOf: action.target) == "fictional lab")
     try f.fm.removeItem(at: f.source)
     try f.fm.removeItem(at: action.target)
     try Data("different".utf8).write(to: action.target)

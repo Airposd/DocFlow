@@ -2,29 +2,19 @@ import DocFlowCore
 import PDFKit
 import SwiftUI
 
-final class Draft: ObservableObject {
-    @Published var selected: Suggestion
-    @Published var name: String
-    @Published var folder: String
-    @Published var destinationIssue: DestinationIssue?
-    @Published var checking = true
-    @Published var checkID = UUID()
-
-    init(_ suggestion: Suggestion) {
-        selected = suggestion
-        name = suggestion.name
-        folder = suggestion.folder
-    }
-}
-
 struct ReviewInspector: View {
     let item: Review
     @ObservedObject var model: Model
     @ObservedObject var draft: Draft
+    var quickNameFocus: FocusState<Bool>.Binding?
+    var later: (() -> Void)?
+    private var quick: Bool { later != nil }
+    private var sourceOffline: Bool { model.sourceOffline(item) }
+    private var unavailable: Bool { sourceOffline || (item.version != nil && model.destinationOffline) }
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
+            if !quick { HStack {
                 Text(item.version == nil ? "File details" : "Suggestion").font(.headline)
                 Spacer()
                 if item.version != nil && !draft.selected.uncertain {
@@ -33,13 +23,13 @@ struct ReviewInspector: View {
                 }
             }
             .padding(.horizontal, 18)
-            .padding(.top, 16)
+            .padding(.top, 16) }
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: quick ? 8 : 16) {
                     if item.version != nil {
-                        suggestion
-                        Divider()
+                        if !quick { suggestion; Divider() }
                         edits
+                        if quick { suggestion }
                     } else if item.availability != .local {
                         Label(model.language.string(item.availability == .online ? "Online only" : "Availability unknown"),
                               systemImage: "icloud").font(.headline)
@@ -49,39 +39,51 @@ struct ReviewInspector: View {
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(18)
+                .padding(quick ? 14 : 18)
             }
             Divider()
+            if unavailable {
+                VStack(alignment: .leading, spacing: 6) {
+                    Label(sourceOffline ? "Source folder unavailable" : "Destination unavailable",
+                          systemImage: "exclamationmark.triangle")
+                        .font(.headline)
+                    if !quick {
+                        Button("Reconnect folders") { model.section = .folders }.buttonStyle(.link)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 18).padding(.top, 12)
+            }
             actions
         }
     }
 
     @ViewBuilder private var suggestion: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Label(model.language.category(draft.selected), systemImage: "tag")
-                .font(.title3.weight(.semibold))
-                .foregroundStyle(.tint)
-            Text(model.language.reason(draft.selected)).foregroundStyle(.secondary)
-            if !item.alternatives.isEmpty {
-                Menu("Other matches") {
-                    Picker("Other matches", selection: Binding(get: { draft.selected }, set: { choice in
-                        if draft.name == draft.selected.name { draft.name = choice.name }
-                        draft.selected = choice
-                        draft.folder = choice.folder
-                    })) {
-                        ForEach([item.suggestion] + item.alternatives, id: \.self) { choice in
-                            let source = model.language.string(choice.ruleFields == nil ? "Built-in" : "Your rule")
-                            Text(model.language.category(choice) + " → " + choice.folder + "  ·  " + source).tag(choice)
-                        }
-                    }.labelsHidden().pickerStyle(.inline)
-                }
-            }
-        }
-        if let issue = item.issue { warning(model.language.message(issue)) }
         if item.duplicate {
             VStack(alignment: .leading, spacing: 5) {
                 warning(model.language.string("Exact duplicate of a processed file"), icon: "doc.on.doc")
                 Text("Reject leaves this copy in its current folder.").font(.callout).foregroundStyle(.secondary)
+            }
+        }
+        if let issue = item.issue { warning(model.language.message(issue)) }
+        VStack(alignment: .leading, spacing: 8) {
+            if draft.assessment.conflict && draft.manual == nil {
+                warning(model.language.string("The filename and other evidence disagree. Choose a folder to confirm."))
+            }
+            Label {
+                Text(model.language.category(draft.selected))
+            } icon: {
+                Image(systemName: "tag").foregroundStyle(.tint)
+            }.font(.title3.weight(.semibold))
+            Text(model.language.reason(draft.selected)).foregroundStyle(.secondary)
+            if draft.assessment.choices.count > 1 {
+                Menu("Other matches") {
+                    ForEach(draft.assessment.choices, id: \.self) { choice in
+                        Button { draft.manual = choice.folder } label: {
+                            Text(verbatim: model.language.category(choice) + " → " + choice.folder)
+                        }
+                    }
+                }
             }
         }
     }
@@ -108,26 +110,66 @@ struct ReviewInspector: View {
     }
 
     @ViewBuilder private var edits: some View {
-        field("Filename", prompt: "Filename", value: $draft.name)
-        field("Subfolder", prompt: "Central folder", value: $draft.folder)
-            .task(id: [draft.name, draft.folder, draft.checkID.uuidString]) {
-                draft.checking = true
-                draft.destinationIssue = nil
-                do { try await Task.sleep(for: .milliseconds(200)) } catch { return }
-                let issue = await model.preview { [item, name = draft.name, folder = draft.folder] in
-                    $0.destinationIssue(item, name: name, folder: folder)
+        if let quickNameFocus {
+            Text("Filename").font(.headline)
+            TextField("Filename", text: $draft.quickName)
+                .focused(quickNameFocus)
+                .textFieldStyle(.roundedBorder).controlSize(.large)
+                .accessibilityLabel("Filename")
+                .accessibilityHint("The destination shows the full name with the original extension.")
+                .onSubmit { confirm() }
+        } else {
+            field("Filename", prompt: "Filename", value: $draft.name)
+        }
+        HStack {
+            Text(draft.manual == nil ? "Automatic folder" : "Manual folder").font(.callout).foregroundStyle(.secondary)
+            Spacer()
+            Menu {
+                Button("Central folder") { draft.manual = "" }
+                if !draft.folder.isEmpty {
+                    let parent = (draft.folder as NSString).deletingLastPathComponent
+                    if !parent.isEmpty && !draft.folders.contains(parent) { Button(parent) { draft.manual = parent } }
                 }
-                guard !Task.isCancelled else { return }
-                draft.destinationIssue = issue
-                draft.checking = false
+                ForEach(draft.folders, id: \.self) { path in Button(path) { draft.manual = path } }
+            } label: { Label("Choose subfolder", systemImage: "folder") }
+                .labelStyle(.iconOnly).fixedSize().help("Choose subfolder")
+            if draft.manual != nil {
+                Button("Use automatic") { draft.manual = nil }.buttonStyle(.link)
             }
-        if let issue = draft.destinationIssue {
+        }
+        field("Subfolder", prompt: "Central folder", value: $draft.folder)
+            .onChange(of: draft.checkID, initial: true) {
+                guard !unavailable else { return }
+                draft.scheduleCheck { [model, draft, item] id in
+                    let name = draft.name
+                    if model.analysing && draft.checking {
+                        // An unrelated scan can occupy the file worker. This pass only uses saved evidence.
+                        let proposal = await Task.detached(priority: .userInitiated) { [rules = model.library.rules] in
+                            item.recommendations(name: name, rules: rules)
+                        }.value
+                        guard !Task.isCancelled else { return }
+                        draft.apply(proposal, id: id, provisional: true)
+                    }
+                    let result = await model.preview { [manual = draft.manual, edits = model.edits] in
+                        $0.assess(item, name: name, manual: manual, edits: edits)
+                    }
+                    guard let result, !Task.isCancelled else { return }
+                    draft.apply(result, id: id)
+                    let folder = draft.folder
+                    let options = await model.preview { w in
+                        let children = folder.isEmpty ? [] : w.subfolders(in: folder).map { folder + "/" + $0 }
+                        return children + w.subfolders(in: "")
+                    }
+                    if !Task.isCancelled { draft.folders = options ?? [] }
+                }
+            }
+        if !draft.checking, let issue = draft.assessment.issue {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(alignment: .top) {
                     warning(model.language.message(issue.message))
                     if !issue.requiresEdit {
                         Spacer(minLength: 0)
-                        Button("Check again", systemImage: "arrow.clockwise") { draft.checkID = UUID() }
+                        Button("Check again", systemImage: "arrow.clockwise") { draft.invalidate() }
                             .labelStyle(.iconOnly).help("Check again")
                     }
                 }
@@ -141,11 +183,21 @@ struct ReviewInspector: View {
             Divider()
             VStack(alignment: .leading, spacing: 6) {
                 Label("Destination", systemImage: "folder").font(.headline)
-                Text(verbatim: root.url.lastPathComponent + "/" + relative)
+                Text(verbatim: root.url.lastPathComponent + "/" + draft.relative)
                     .textSelection(.enabled)
-                MovePaths(source: item.url, destination: root.url.path + "/" + relative)
+                if draft.checking && model.analysing && !unavailable {
+                    Text("Checking destinations…").font(.callout).foregroundStyle(.secondary)
+                }
+                if !quick { MovePaths(source: item.url, destination: root.url.path + "/" + draft.relative) }
             }
         }
+    }
+
+    private func confirm() {
+        guard !unavailable, draft.canApprove, !model.busy, model.confirmation == nil,
+              (NSApp.keyWindow?.firstResponder as? NSTextView)?.hasMarkedText() != true else { return }
+        let path = draft.relative, edits = model.edits
+        model.approve { try $0.propose(item, relative: path, edits: edits) }
     }
 
     private var actions: some View {
@@ -154,25 +206,27 @@ struct ReviewInspector: View {
                 .help("Leave this file in its current folder.")
             Spacer()
             if item.version != nil {
-                Button("Approve", systemImage: "checkmark") {
-                    let path = relative
-                    model.approve { try $0.propose(item, relative: path) }
+                if let later {
+                    Button("Keep original") { draft.name = item.url.lastPathComponent }
+                        .help("Restore the original filename without moving the file.")
+                    Button("Later", action: later).keyboardShortcut(.cancelAction)
                 }
+                Button(quick ? "Confirm" : "Approve", systemImage: "checkmark", action: confirm)
                 .buttonStyle(.borderedProminent)
-                .disabled(draft.checking || draft.destinationIssue != nil || draft.name.isEmpty || draft.name.contains("/"))
+                .disabled(unavailable || !draft.canApprove)
             } else if item.availability != .local {
                 Button("Download and analyse") {
                     model.run { w in try w.download(item); return "Ready in Review" }
-                }.buttonStyle(.borderedProminent)
+                }.buttonStyle(.borderedProminent).disabled(sourceOffline)
             } else {
                 Button("Retry") { model.run { w in try w.add(item.url); return "Rechecked" } }
+                    .disabled(sourceOffline)
             }
         }
-        .controlSize(.large)
-        .padding(16)
+        .controlSize(quick ? .regular : .large)
+        .padding(quick ? 12 : 16)
     }
 
-    private var relative: String { draft.folder.isEmpty ? draft.name : draft.folder + "/" + draft.name }
 }
 
 struct MovePaths: View {
@@ -194,6 +248,18 @@ struct MovePaths: View {
     }
 }
 
+extension Review {
+    var summary: String { url.deletingLastPathComponent().lastPathComponent + "  ·  " + metadata }
+    var metadata: String {
+        var parts = [url.pathExtension.uppercased()]
+        if let size = version?.stamp.size {
+            parts.append(ByteCountFormatter.string(fromByteCount: size, countStyle: .file))
+        }
+        return parts.joined(separator: "  ·  ")
+    }
+
+}
+
 struct DocumentPreview: View {
     let item: Review
     @StateObject private var preview = Preview()
@@ -209,9 +275,9 @@ struct DocumentPreview: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(item.url.lastPathComponent).font(.headline).lineLimit(2).truncationMode(.middle)
                     ViewThatFits(in: .horizontal) {
-                        Text(item.url.deletingLastPathComponent().lastPathComponent + "  ·  " + metadata)
+                        Text(item.summary)
                             .fixedSize()
-                        Text(metadata)
+                        Text(item.metadata)
                     }
                     .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
@@ -221,9 +287,12 @@ struct DocumentPreview: View {
                 if case .pdf(let pdf) = preview.content {
                     HStack(spacing: 12) {
                         Button("Zoom out", systemImage: "minus.magnifyingglass") { pdf.zoomOut(nil) }
+                            .keyboardShortcut("-")
                             .labelStyle(.iconOnly).help("Zoom out")
-                        Button("Fit") { pdf.autoScales = true }.help("Fit page")
+                        Button("Fit") { pdf.autoScales = true }
+                            .keyboardShortcut("0").help(pdf.displayMode == .singlePage ? "Fit page" : "Fit width")
                         Button("Zoom in", systemImage: "plus.magnifyingglass") { pdf.zoomIn(nil) }
+                            .keyboardShortcut("+")
                             .labelStyle(.iconOnly).help("Zoom in")
                     }.buttonStyle(.borderless).fixedSize()
                 }
@@ -261,14 +330,6 @@ struct DocumentPreview: View {
         .task { await load() }
     }
 
-    private var metadata: String {
-        var parts = [item.url.pathExtension.uppercased()]
-        if let size = item.version?.stamp.size {
-            parts.append(ByteCountFormatter.string(fromByteCount: size, countStyle: .file))
-        }
-        return parts.joined(separator: "  ·  ")
-    }
-
     @MainActor private func load() async {
         guard let version = item.version else { preview.content = .unavailable; return }
         let ext = item.url.pathExtension.lowercased()
@@ -285,6 +346,7 @@ struct DocumentPreview: View {
                 let view = PDFView()
                 view.backgroundColor = .underPageBackgroundColor
                 view.pageBreakMargins = NSEdgeInsets(top: 16, left: 16, bottom: 16, right: 16)
+                if document.pageCount == 1 { view.displayMode = .singlePage }
                 view.autoScales = true
                 view.document = document
                 preview.content = .pdf(view)

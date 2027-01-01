@@ -7,7 +7,7 @@ package struct Folder: Identifiable, Codable, Equatable, Sendable {
     var bookmark: Data?
     package var recursive = false
 
-    func covers(_ file: URL) -> Bool {
+    package func covers(_ file: URL) -> Bool {
         let parent = file.deletingLastPathComponent().path
         return parent == url.path || (recursive && parent.hasPrefix(url.path + "/"))
     }
@@ -15,8 +15,8 @@ package struct Folder: Identifiable, Codable, Equatable, Sendable {
 
 package struct Suggestion: Codable, Hashable, Sendable {
     package let category: String
-    package let name: String
-    package let folder: String
+    package internal(set) var name: String
+    package internal(set) var folder: String
     package let reason: String
     package var uncertain = false
     package var relative: String { folder.isEmpty ? name : folder + "/" + name }
@@ -38,7 +38,14 @@ package struct Review: Codable, Identifiable, Equatable, Sendable {
     package var duplicate = false
     package var availability = Availability.local
     var pending: FileStamp?
+    var textHits: Set<UUID>?
     var stamp: FileStamp? { version?.stamp ?? pending }
+
+    mutating func checkNumbers(against evidence: String) {
+        guard version != nil, issue == nil, Classifier.numbersDisagree(url.lastPathComponent, evidence) else { return }
+        issue = "The document number differs from the filename. Check both before approving."
+        suggestion.name = url.lastPathComponent
+    }
 }
 
 package struct Library: Codable, Equatable, Sendable {
@@ -59,6 +66,7 @@ package final class Workspace {
     var availability: (URL, FileStamp) -> Availability = Availability.detect
     var materialize: (URL) throws -> Void = Availability.fetch
     private let scoped: Bool
+    var deferredBatch = false
     private var grants = [UUID: URL]()
 
     package init(database: URL, scoped: Bool = true, location: @escaping (URL) -> Location = Location.detect) throws {
@@ -73,6 +81,11 @@ package final class Workspace {
         for i in library.queue.indices {
             library.queue[i].suggestion = library.queue[i].suggestion.trimmedRuleMatch
             library.queue[i].alternatives = library.queue[i].alternatives.map(\.trimmedRuleMatch)
+            // Existing queues may already contain a conflicting proposed number.
+            let proposed = library.queue[i].suggestion.name
+            if proposed != library.queue[i].url.lastPathComponent {
+                library.queue[i].checkNumbers(against: proposed)
+            }
         }
         self.scoped = scoped
         for folder in library.sources + [library.central].compactMap({ $0 }) {
@@ -88,15 +101,23 @@ package final class Workspace {
                 try check(folder)
             } catch { offline.insert(folder.id) }
         }
-        try moves.recover()
+        try recoverInterruptedActions()
     }
 
     deinit { for url in grants.values { url.stopAccessingSecurityScopedResource() } }
 
+    func recoverInterruptedActions() throws {
+        try moves.recover { action in
+            if let root = library.central, offline.contains(root.id),
+               action.target.path.hasPrefix(root.url.path + "/") { return false }
+            return !library.sources.contains { offline.contains($0.id) && $0.covers(action.original.url) }
+        }
+    }
+
     func save() throws { try moves.store.save(library, kind: "library") }
 
     func check(_ folder: Folder) throws {
-        guard (!scoped || grants[folder.id] != nil), try directoryID(folder.url) == folder.identity else {
+        guard (!scoped || grants[folder.id] != nil), (try? directoryID(folder.url)) == folder.identity else {
             throw Problem("Reconnect \(folder.url.lastPathComponent) in Folders.")
         }
     }
@@ -115,9 +136,7 @@ package final class Workspace {
                                                            includingResourceValuesForKeys: nil, relativeTo: nil) : nil
         let folder = Folder(id: id, url: url, identity: try directoryID(url), bookmark: bookmark,
                             recursive: prior?.recursive ?? false)
-        if !central, prior?.identity != folder.identity {
-            library.inventories[id] = try Inventory(folder, baseline: true)
-        }
+        let baseline = !central && prior?.identity != folder.identity ? try Inventory(folder, baseline: true) : nil
         if scoped {
             var stale = false
             let grant = try URL(resolvingBookmarkData: bookmark!, options: [.withSecurityScope, .withoutUI],
@@ -125,13 +144,20 @@ package final class Workspace {
             guard grant.startAccessingSecurityScopedResource() else { throw Problem("Select the folder again to connect.") }
             grants.updateValue(grant, forKey: id)?.stopAccessingSecurityScopedResource()
         }
-        offline.remove(id)
+        let reconnected = offline.remove(id) != nil
         if central { library.central = folder }
         else {
+            if let baseline {
+                if prior != nil {
+                    library.queue.removeAll { folder.covers($0.url) && baseline.seen[$0.url.path] != $0.stamp }
+                }
+                library.inventories[id] = baseline
+            }
             library.sources.removeAll { $0.id == id }
             library.sources.append(folder)
         }
         try save()
+        if reconnected { try recoverInterruptedActions() }
     }
 
     package func disconnect(_ id: UUID) throws {
@@ -155,6 +181,13 @@ package final class Workspace {
     }
 
     package func reject(_ id: UUID) throws {
+        if let item = library.queue.first(where: { $0.id == id }), let stamp = item.stamp {
+            for source in library.sources where source.covers(item.url) {
+                var excluded = library.inventories[source.id]?.excluded ?? []
+                excluded.insert(stamp.id)
+                library.inventories[source.id]?.excluded = excluded
+            }
+        }
         library.queue.removeAll { $0.id == id }
         try save()
     }
@@ -166,11 +199,17 @@ package final class Workspace {
     }
 
     // Preview only. Approving a draft always prepares a new request and rechecks the destination.
-    package func destinationIssue(_ item: Review, name: String, folder: String) -> DestinationIssue? {
+    package func destinationIssue(_ item: Review, name: String, folder: String, edits: [UUID: DraftEdit] = [:]) -> DestinationIssue? {
+        if name.utf8.count > NAME_MAX {
+            return DestinationIssue(message: "The filename is too long. Shorten it and try again.", requiresEdit: true)
+        }
         guard !name.contains("/"), Moves.validComponent(name) else {
             return DestinationIssue(message: "Enter a valid filename without a slash.", requiresEdit: true)
         }
-        guard (name as NSString).pathExtension.lowercased() == item.url.pathExtension.lowercased() else {
+        guard Moves.validExtension(name, original: item.url.pathExtension) else {
+            if name.lowercased().hasSuffix("." + item.url.pathExtension.lowercased()) {
+                return DestinationIssue(message: "Remove the repeated file extension.", requiresEdit: true)
+            }
             return DestinationIssue(message: "Keep the original file extension.", requiresEdit: true)
         }
         guard folder.isEmpty || folder.components(separatedBy: "/").allSatisfy(Moves.validComponent) else {
@@ -180,7 +219,7 @@ package final class Workspace {
         do {
             return try localOnly {
                 do {
-                    _ = try propose(item, relative: path(name))
+                    _ = try propose(item, relative: path(name), edits: edits)
                     return nil
                 } catch let conflict as Problem where conflict.nameConflict {
                     let stem = (name as NSString).deletingPathExtension
@@ -189,7 +228,7 @@ package final class Workspace {
                         let candidate = "\(stem) (\(number)).\(ext)"
                         guard Moves.validComponent(candidate) else { break }
                         do {
-                            _ = try propose(item, relative: path(candidate))
+                            _ = try propose(item, relative: path(candidate), edits: edits)
                             return DestinationIssue(message: conflict.message, suggestedName: candidate)
                         } catch let next as Problem where next.nameConflict { continue }
                     }
@@ -201,14 +240,16 @@ package final class Workspace {
 
     func prepareDestination(_ file: FileVersion, relative: String) throws -> MoveRequest {
         try checkSource(file.url)
+        guard try FileStamp.inspect(file.url) == file.stamp else { throw Problem("Review the updated file first.") }
         return try moves.prepare(file: file, root: centralFolder().url, relative: relative)
     }
 
-    package func propose(_ item: Review, relative: String) throws -> MoveRequest {
+    package func propose(_ item: Review, relative: String, edits: [UUID: DraftEdit] = [:]) throws -> MoveRequest {
         guard library.queue.contains(item), let file = item.version else { throw Problem("Review the updated file first.") }
-        try checkDestination(item, relative: relative)
+        try checkDestination(item, relative: relative, edits: edits)
         var request = try prepareDestination(file, relative: relative)
         request.review = item
+        request.edits = edits
         return request
     }
 
@@ -223,7 +264,7 @@ package final class Workspace {
             guard try centralFolder().identity == plan.rootID,
                   let review = plan.review, library.queue.contains(review), review.version == plan.file
             else { throw Problem("Review this file again.") }
-            try checkDestination(review, relative: plan.components.joined(separator: "/"))
+            try checkDestination(review, relative: plan.components.joined(separator: "/"), edits: plan.edits)
             try checkSource(plan.file.url)
         } else { try checkSource(plan.target) }
         let action = try moves.execute(plan, confirmed: confirmed, batch: batch)

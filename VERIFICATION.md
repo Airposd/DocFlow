@@ -8,15 +8,171 @@ Test machine — Apple M3, macOS 27.3, arm64, Apple Swift 6.4, Command Line Tool
 
 | Check | Observed result |
 | --- | --- |
-| `Scripts/test.sh --no-parallel` | 59 tests passed with no failures, including seven unfinished download checks. |
+| `Scripts/test.sh --no-parallel` | v0.2.1 build 4 passed 92 tests in 16.728 s from a clean copy. The build 3 baseline passed 90 tests in 11.230 s on this run. |
 | `Scripts/build.sh` | Release compilation and local ad-hoc signing passed. The script strips local debug paths before signing. |
-| `codesign --verify --strict --verbose=2` | Passed for the staged bundle and a new extraction of each ZIP. Ordinary verification also passed for the loose app under Documents. |
-| `Scripts/demo.sh` | The two renders had identical SHA-256 digests. The five frames show a lab edit, approval, blocked invoice and verified restore after reopening the database. |
+| `codesign --verify --strict --verbose=2` | Passed on the staged bundle and a clean ZIP extraction. The loose app passes ordinary verification. See the Finder metadata caveat below. |
+| `Scripts/demo.sh` | The clean render matched the checked-in GIF byte for byte. The five frames show a lab edit, approval, blocked invoice and verified restore after reopening the database. |
 | `plutil -lint` and `bash -n` | The app property list, entitlements, localisations and four shell scripts passed. |
 
 The repeat run used a clean source archive and a separate build directory. The Command Line Tools linker issued missing search-path warnings for optional developer library and framework directories. Compilation, linking and test execution still succeeded.
 
 The packaging script checks the executable for home and temporary build paths. The repository excludes build products, databases and raw logs. The three [screenshots](docs/images) show only fictional files in an isolated app. Removing capture metadata left the decoded pixels unchanged. The [walkthrough](docs/images/walkthrough.gif) uses synthetic filenames and outcomes from the integration test.
+
+## DocFlow v0.2.1 build 4 · 1 January 2027
+
+**Naming.** The same 20 cases went from 18 to 20 expected results, including two abstentions. Both misses informed the fixes, so this is now a regression check. The 90-document benchmark and its labels were unchanged. Built-in suggestions matched 45 of 50 expected paths, configured rules matched 50 of 50, and both ignored all ten unrelated files.
+
+**Approval.** In a six-row batch, only the invoice and the clearly identified lab named `文件.pdf` started selected. The shorter name for `ECON3092-Lab-02-export36.pdf` matched the heading “ECON3092 Lab 2” but stayed unchecked. Two duplicates and a document with conflicting course codes also stayed unchecked. Additional tests cover zero-padded lectures and coursework, invoice IDs, dates, numbered Chinese filenames and custom rules.
+
+**Keyboard and accessibility.** Tests used copies of the extracted app signed with a separate identifier and connected to fictional folders. Opening Quick Organise selected the filename after the panel appeared. Tab and Shift-Tab navigated the folder controls. Escape left the draft in Review. Focusing the subfolder in either view kept conflicting suggestions blocked. An explicit menu choice resolved the conflict, and restoring automatic mode blocked it again. An invalid `.docx` draft for a PDF stayed invalid across views. Pasting the corrected name produced one `.pdf` extension. The English and Simplified Chinese checks covered selected keyboard paths, visible focus and accessibility labels. All seven test files matched their original bytes, the destination was empty and SQLite reported a clean integrity check.
+
+**OCR.** A 55-page raster PDF exposed redundant progress indicators in Review and repeated status text in Quick Organise. The updated interface exposed one labelled indicator in each empty view. The open panel kept its existing focus when new results arrived. This checks feedback during OCR. Processing time still depends on the document and Vision startup.
+
+**Packaging.** The clean release, strict signature check on a fresh ZIP extraction and local hardened-runtime rehearsal passed. Both desktop shortcuts pointed to the same app and passed ordinary signature verification. The loose copy in Documents acquired `com.apple.FinderInfo`, which prevented strict verification there. Its files matched the verified extraction byte for byte. The app ZIP SHA-256 is `020cf1e9b3331e01e3001b2b4ec0086ffe0593f217c0fc781a52278e60e2ff56`.
+
+**Limits.** Tests used one Mac and ad-hoc signing. Automation verified Tab from Subfolder to Full paths in Review and Shift-Tab from Subfolder to the folder menu. It did not reliably show reverse focus leaving Full paths. VoiceOver speech, physical drive removal, live cloud changes, macOS 14 runtime behaviour, Developer ID signing and Apple notarisation remain unverified.
+
+## DocFlow v0.2.1 build 3 · 1 January 2027
+
+This local build keeps the macOS 14 deployment target and existing SQLite schema. The tests used fictional files and a separate sandbox. For native trials, copies of the extracted app were re-signed with an isolated identifier. The setup picker trial used a test build that started the picker in the fictional folders. The light-mode copy set its own appearance and window size. The release ZIP contains neither change.
+
+### Review and recovery
+
+| Check | Observed result |
+| --- | --- |
+| First run and upgrade | Both picker selections persisted despite an accessibility driver timeout. Reopening the original build restored the folders. An existing document appeared only after an explicit scan. Opening the same seven-item queue with the patch restored the grants and flagged two previously preselected conflicts, one lab number and one invoice number. The upgrade compares stored names without rereading documents. |
+| Quick Organise | Pasting `COMP7332 – Lecture 12.pdf` previously produced a repeated extension. The first correction fixed the destination but still showed an extra suffix beside the focused field. The final field accepts either form and **Destination** shows one extension. Tabbing out shows the editable stem. The inspector and batch use the complete name. A true repeated suffix stays visible and blocks confirmation. |
+| Keyboard and languages | Checked ⇧⌘O, ⌘A, paste, Tab, Shift-Tab, Escape, Return, ⌥⌘I, the accessibility tree and focus indicators. Inspected English and Simplified Chinese in dark and light appearances, including 950 × 620 point content and a 1,200-point-wide window. Long Chinese names produced a length warning instead of a misleading slash warning. Returning to the original name cleared it. A manual bilingual folder survived a rename. Choosing automatic restored live routing. |
+| Blocked actions | Removing the test destination disabled Confirm, Approve and batch review. Restoring that folder enabled them again. Return on an occupied name left the queue intact. The suggested available name changed only the draft. The reserved file retained its original bytes. |
+| Moves and Undo | Across successive builds, a single keyboard approval and a nine-file batch moved the exact reviewed files, including an edited Word path. The final ZIP trial moved four of seven, including an edited PDF and a PowerPoint file under `Coursework/讲义`. Two number conflicts and an ambiguous suffix stayed unchecked. After quitting and reopening, History offered just that batch. All 14 moves and restores matched the expected paths and bytes. The test database passed its integrity check with 14 actions marked undone. |
+
+### Naming and intake
+
+The [90-document evaluation](#evaluation-with-90-synthetic-documents) kept its original labels. A shorter name is offered for a recognised numbered suffix only when the remaining title agrees with the document and the suffix is absent from the text. The row starts unchecked even with a custom folder rule. Group letters, reference codes, bare numbers, dates and descriptive qualifiers have separate preservation cases. A slide number and a lecture number can legitimately differ.
+
+The 20 inputs and expected paths in `heldOutNamingAudit` were fixed before this naming pass. The initial comparison rose from **13/20 to 18/20**, and the final rerun retained 18/20. These are filename and text pairs passed directly to the classifier. They include two expected abstentions and do not measure OCR. The two remaining differences kept `ECON3092-Lab-02-export36.pdf` and `文件.pdf` in the correct folders. The reference expected a normalised lab number and a replacement for a generic Chinese filename. These cases now serve as regression tests.
+
+In `bulkScanAndUnchangedRescan`, 600 files formed 300 identical pairs. The filename indices differed from the document numbers. All 600 retained their names, stayed unchecked and reported a warning. Explicitly assigning a shared path to each pair also reported all 600 competing targets. The scan took 423.4 ms, unchanged rescan 9.2 ms and initial batch preview 47.4 ms.
+
+With a 16 KB text PDF and a 28-page scanned PDF arriving together, v0.2.0 published both after 3.63 s. Two patched trials published the small file after 1.15 and 1.14 s and the scan after 3.95 and 4.03 s. Times come from polling the isolated queue every 100 ms. Quick Organise showed progress and retained the active draft. Mixed arrivals give PDFs up to 256 KiB one turn first, then recheck the deferred files. Size is a heuristic. This improves time to the first reviewable file in this example. The scan still takes time, and cold Vision requests and validation behind an active reader can still be slow.
+
+### Local build and limitations
+
+The clean release, extracted ZIP, ad-hoc hardened-runtime check and byte comparison of the regenerated demo passed. The six packaged files matched the extracted copy. Only the sandbox, selected-file access and app-scoped bookmark entitlements were present. Both desktop shortcuts resolve to the v0.2.1 executable. Ordinary verification passed. The loose app initially passed strict checking too, then the Documents file provider added `com.apple.FinderInfo`. Strict verification failed on that metadata. A fresh ZIP extraction outside the managed folder passed. The local ZIP SHA-256 is `0c6a6c80f836480cdc16364112daa38921b9da0ae2a8b6a54c848d140761e977`.
+
+No live VoiceOver speech, input-method composition, physical monitor changes, external-drive unplug, system privacy revocation or live cloud-provider transition was exercised in this pass. Permission loss, cross-volume refusal and interrupted moves were covered by local tests. This run used one Mac. Hosted CI, distribution signing and notarisation were outside scope.
+
+## DocFlow v0.2.0 · 31 December 2026 – 1 January 2027
+
+### What changed and why
+
+| Milestone | Result |
+| --- | --- |
+| 0 · Baseline | The existing checkout, including uncommitted fixes, built and passed all 65 tests. The new workflow reuses the SQLite workspace, reader, review inspector and move journal. |
+| 1 · Detection | [FSEvents](https://developer.apple.com/library/archive/documentation/Darwin/Conceptual/FSEvents_ProgGuide/UsingtheFSEventsFramework/UsingtheFSEventsFramework.html) signals a possible change. The app coalesces events for 160 ms and checks the authorised inventory. It waits about 650 ms for a second unchanged observation and bounds the follow-up checks. Rescans after wake and periodic checks cover missed events. |
+| 2 · Naming | Deterministic rules use headings, codes, versions and numbers. A descriptive original can win. Strong contradictions require a folder choice. See the [exact-path tradeoff](#evaluation-with-90-synthetic-documents) before interpreting the category scores. |
+| 3 · Live folders | A main-actor draft per review ID keeps a manual override separate. Each edit cancels the pending check, changes its ID and starts a 175 ms delay. When intake is busy, a preliminary folder uses saved evidence without reading the file. Only the current validated result can enable confirmation. |
+| 4 · Quick Organise | A transient SwiftUI popover on a native status item displays a count without notifications or a global hotkey. The [review window](https://developer.apple.com/documentation/swiftui/window) can close independently. A test caught the app quitting on close. The [application delegate](https://developer.apple.com/documentation/appkit/nsapplicationdelegate/applicationshouldterminateafterlastwindowclosed(_:)) now keeps monitoring active. |
+| 5 · Integration | Review and Quick Organise share the same draft. Batch review snapshots the actual edits. A changed draft, conflicting name or failed safety check skips that row. Another valid selection can proceed. |
+| 6 · Verification | The clean run added 16 passing tests. Release compilation, local hardened runtime, ZIP verification and demo reproduction passed. Platform and equipment limits are listed below. |
+
+Changes relative to the starting working tree are in `App/Info.plist`, Simplified Chinese strings, the two project guides, and these Swift files.
+
+- **DocFlow** — BatchSelection, DocFlow, DocumentReview, FolderEvents, InterfaceLanguage and QuickOrganise.
+- **DocFlowCore** — Batch, Classifier, Draft, Moves, Reader, Watch and Workspace.
+- **DocFlowCoreTests** — BatchTests, Benchmark, DraftTests, ReaderTests, RuleTests and WatchTests.
+
+### Native app trials
+
+These used isolated release builds, separate bundle IDs and disposable local databases. Test-only hooks connected synthetic folders through the app's workspace, recorded timestamps and captured the popover content. The hooks are absent from the release app. The trials ran across successive fixes. The final busy-worker check repeated the edit, move and undo flow. The entire UI matrix was not repeated on the packaged executable.
+
+**First launch and folder selection.** A copy of the packaged executable, re-signed under a separate ID without test hooks, showed the setup screen and opened Folders from Quick Organise. For the two native picker trials a test copy set only the starting directories to disposable folders. After each selection, the accessibility driver timed out. A process sample showed the main thread waiting for events, and the test database had saved the selection. Relaunching after each picker restored access. The existing PDF appeared only after **Scan existing files**, and Reject left it unchanged. A new lecture then arrived automatically. Confirm and Undo preserved both PDFs byte for byte without a repeat prompt.
+
+| Scenario | Observed result |
+| --- | --- |
+| A · New download | The lecture appeared as `COMP4128 – Lecture 5.pdf` under `University/COMP4128/Lectures`. A single confirmation filed it. Menu bar Undo restored the original name, location and bytes. With Review closed, the same process detected a new file, filed it and undid it. |
+| B · Edit | On an ambiguous `download.pdf`, changing `COMP4128 – Lecture 5` to `COMP4129 – Lab 4` switched the folder to `University/COMP4129/Labs`. Preview and Review shared edits in both directions. The confirmed file matched the displayed path and original bytes. |
+| C · Override | A typed and a picked folder each survived further edits. **Use automatic** restored the lab recommendation. **Keep original**, Later and Escape left the source in place. |
+| D · Burst | Twenty arrivals produced a single queue count of 20 without a popup. Two edited names started unchecked. Selecting those and deselecting one other moved exactly 19. After batch Undo, all 24 checked hashes matched, including four unrelated files. |
+| E · Conflict | An existing `Invoice 3401.pdf` blocked Confirm and Return. Choosing the proposed `Invoice 3401 (2).pdf` allowed a separate move. Both files retained their expected contents. Renaming the destination disabled Confirm. Restoring it re-enabled the intact draft. The popover now has one reconnect link and omits a redundant empty match. |
+| F · Focus | A second disposable app retained focus during arrival. Typing and Command-A replacement worked. The panel opened on demand and dismissed with Escape. Tab, Shift-Tab and valid Return were exercised. The inspector kept focus when a second document arrived. |
+| G · Localisation and layout | Checked English and Simplified Chinese in light and dark, long names and paths, accessible control names, warning text and 950- and 1320-point review widths. The 266 Chinese keys were unique and nonempty with matching placeholders. English uses source strings. |
+
+The locally generated `dist/Interface/v0.2/` contains popover captures from these trials. Compare `collision-before.png` and `collision-after.png` for the clipped explanation, `offline-before.png` and `offline-after.png` for reconnection, and `busy.png` and `ready.png` for the same draft before and after validation. These images contain only fictional data and are outside both ZIP files.
+
+### Responsiveness and remaining waits
+
+The six sandbox trials wrote one small digital PDF (about 7 KB) at a time from outside a warmed app, with Review open and no pending rows. Timing started before writing and ended at each app marker. The inspector's SwiftUI appearance is a proxy for a visible suggestion. It excludes the time a person takes to open the popover.
+
+| Elapsed from write start | Median | Slowest |
+| --- | ---: | ---: |
+| First inventory published | 206 ms | 647 ms |
+| Stable queue entry | 928 ms | 1,367 ms |
+| Inspector appeared | 968 ms | 1,408 ms |
+| Destination validated | 1,148 ms | 1,591 ms |
+
+- A separate event probe used the production stream with five external writes and one burst of twenty. Six callbacks arrived in 16–140 ms (median 137 ms). Its own writes caused zero callbacks. Over 5.19 seconds the probe used 0.01 s user CPU, 0.03 s system CPU and about 6 MiB peak resident memory. This short probe cannot predict battery use.
+- Five idle edits took a median of 187 ms and a maximum of 189 ms from the first text-change marker to the first validated result. During another document's OCR one edit originally waited 4.14 seconds. With the fix, deliberately holding the worker produced a preliminary lab folder in 195 ms. Confirm stayed disabled until validation at 10.26 seconds. The source remained unchanged during the wait. After release, confirmation and Undo preserved both files.
+- `Scripts/test.sh --filter quickOrganiseStages` runs eleven digital lecture PDFs, discarding the first timing. The test checks the proposed paths and restores each file. The following debug-build stage times overlap. The inventory rows include work timed separately, and the test calls the second inventory directly, without the app timer.
+
+| Stage, ten warm runs | Median ms | Slowest ms |
+| --- | ---: | ---: |
+| Metadata | 0.003 | 0.005 |
+| Hash and read | 0.063 | 0.075 |
+| PDF extraction | 0.327 | 0.490 |
+| Classification and naming | 0.161 | 0.179 |
+| First inventory | 0.612 | 0.785 |
+| Stable inventory including analysis | 1.707 | 1.971 |
+| Edited name and destination validation | 0.538 | 0.728 |
+| Prepare move | 0.121 | 0.185 |
+| Approved move and journal | 1.411 | 1.590 |
+
+An additional optimised, instrumented copy of the classifier ran 100 numbered lecture headings after ten warm-ups. Classification and parsing outside the final name helper took 0.064 ms median and 0.117 ms maximum. Final name choice, formatting and component checks took 0.027 ms median and 0.050 ms maximum. This separate microbenchmark excludes file access. In the full suite, `bulkScanAndUnchangedRescan` measured 389.6 ms for 600 PDFs in 300 identical pairs, 8.5 ms for an unchanged scan and 3.9 ms for batch conflict review. All 600 were flagged.
+
+**OCR remains variable.** Three fresh processes each made six accurate Vision requests for the same fictional PNG. First calls took 35,788, 159 and 139 ms. The 15 subsequent calls took 75 ms median and 82 ms maximum. On the slow run decoding took 8 ms and request setup took 5 ms. The delay was inside Vision's synchronous request. The underlying system cause is unknown. Short digital lab, invoice and CV headings now avoid unnecessary OCR. Scans and sparse image overlays still receive OCR. There is no background warm-up. A slow reader can delay new queue entries and final checks, even while other drafts remain editable.
+
+### Safety, packaging and limits
+
+**Upgrade check.** A standalone build of the starting v0.1 core created a fictional SQLite database with two folders, a custom invoice rule, a pending item and a completed lecture move. A separate process built from the final v0.2 core reopened it. The queue and history IDs matched, the invoice rule still supplied the folder after editing, and Undo restored the lecture. Both original PDFs compared byte for byte. This test used local, unscoped folders. The production database and its bookmarks were never opened.
+
+The final review checked cancellation, outdated drafts, matching edited paths, file identity, hashing, exclusive same-volume rename, confirmation, interrupted operations and Undo. Preview did not create folders. No unapproved moves or silent overwrites were observed. Saved suggestions may include derived details such as a lecture topic. Text-rule matches retain condition IDs. The raw OCR and document text are not stored for reclassification. The signed entitlements cover only sandboxing, app-scoped bookmarks and user-selected read/write access.
+
+The 53-file source archive includes the working source, tests, scripts, configuration and public documentation. The app ZIP contains the executable, property list, signature, icon and two localisation files. Archive inspection found no private documents, databases, local build paths or test hooks. The deployment target is macOS 14.0. Both existing desktop aliases resolve to the same v0.2.0 executable as the verified ZIP. Ordinary signature verification passed on both. In Documents the file provider reapplied `com.apple.FinderInfo` to a disposable copy within two seconds. This metadata causes strict verification of the loose bundle to fail. A clean extraction outside provider-managed storage passed strict verification.
+
+**Coverage limits.** Quick Organise opened through the in-app ⇧⌘O command. A physical menu bar click, real input-method composition, complete VoiceOver navigation, physical small and multi-display configurations, full-screen behaviour and actual sleep/wake were not verified. The picker trials did not verify continuous first-run navigation or access to protected personal folders. There was no real permission revocation, drive unplug, provider download or shared-folder test in this run. No other macOS version, hosted CI, Developer ID signing or notarisation was used. An atomic replacement at the same path as an excluded file is treated as an edit until an explicit scan or an observed absence.
+
+**Next for v0.3.** Test ambiguous suffixes and distinct CV names on a second labelled corpus. Measure queue delays with mixed digital and scanned files. Then verify input methods, VoiceOver and physical drive reconnection before broadening distribution.
+
+The dated entries below describe earlier versions. The 90-document evaluation table is updated for v0.2.1.
+
+## Release review · 30 December 2026
+
+The starting revision passed 59 tests. The six new tests cover a missing destination, a replacement watch, two recovery paths, a scanned invoice with a selectable footer and repeated images in Office files. The local release uses an ad-hoc signature. The separate hardened runtime check uses `Scripts/notarize.sh --check`, which submits nothing.
+
+### Folder access and recovery
+
+- **Lost destination.** Previously, Approve looked available after the folder disappeared, although the final check blocked the move. With Review open, moving the disposable destination away now disables Approve and shows **Reconnect folders**. With a batch open, the same check disabled **Approve 2**. Restoring the folder preserved both selections and the manual deselection.
+- **Lost source.** Removing read and search access from a temporary folder hid its preview, blocked approval and left 0 of 5 selected in batch review. Restoring access brought it back. Replacing a watched directory at the same path then reconnecting through the folder picker retired five stale rows. An existing replacement PDF with a reused name only appeared after an explicit scan. Reject left it intact. The original five SHA-256 digests matched.
+- **Volume boundary.** A separate APFS disk image supported same-volume approval and Undo. A move to the host volume stopped before subfolder creation. The image was detached after the trials.
+- **Interrupted moves.** A disposable worker using the move engine and a persistent SQLite journal was stopped after recording the intended action. In separate trials it was killed before rename, or after rename with a second SQLite writer holding back the final journal update. Reopening reported `failed` then `moved` for the two filing cases and `moved` then `undone` for Undo. In two further post-rename trials the image was detached before reopening. Previously both actions stayed marked for inspection. Now they remain `pending` or `undoing` while offline, then resolve to `moved` or `undone` on remount and polling. All six trials left one copy with the original digest. Recovery never repeated a rename.
+
+Run `Scripts/test.sh --filter 'interruptedFilingWaitsForAccessAndNeverReplays|interruptedMoveRechecksBothPathsOnExplicitReconnect|inaccessibleDestinationExplainsHowToReconnectAndClearsOnReturn|replacementWatchRetiresStaleSuggestionsUntilOptInScan'` for the repeatable local cases. These tests simulate interruptions. The process kills and disk image were separate manual checks.
+
+### Review, keyboard and accessibility
+
+Isolated sandbox builds used their own databases and the native folder picker. Checks covered English and Simplified Chinese, light and dark appearances, and windows from 950 to 1340 points wide. A new watch started empty. The explicit scan reported its folder through the accessibility tree while busy, then reported four additions in Chinese. All 247 Chinese translations were nonempty with matching placeholder counts.
+
+- Arrow keys changed documents. Tab and Shift-Tab moved focus. Sidebar, inspector, Settings, Escape and Return worked on the tested paths. PDF zoom and Fit responded to ⌘+, ⌘− and ⌘0. The full footer was visible on a single-page PDF and the accessibility tree exposed both pages of a longer PDF.
+- Review blocked an extension change and kept a valid draft across navigation. A conflicting invoice used an available name. An edited draft and flagged files started unchecked. A batch included one manually selected duplicate. Undo restored three items and skipped the occupied fourth path. After the name was freed, individual Undo succeeded. All eight original paths and digests matched, including the existing invoice.
+- In a separate Chinese trial, an unrelated exam was put at the original path after filing an edited lab. The alert directed the user to check Finder and retry Undo. Both files remained intact. Retrying after moving the exam aside restored the lab, and all four original hashes matched.
+
+### Synthetic load and OCR
+
+The 600-PDF test flagged all 300 duplicate pairs, preselected zero files and moved none. In the app, a separate watch with 20 identical images flagged all 20. Removing that watch left the other six queue entries and the image files intact.
+
+An invoice number hidden behind a selectable scanner footer was missed before the fix and read afterwards. A fictional PPTX with eight image parts, seven byte-identical, needed two Vision calls instead of eight. All seven text occurrences remained present. On the same Mac, a release-mode reader probe discarded one warm-up per run, then measured five reads of the same file per version. Median time fell from 535.9 ms to 133.1 ms. First reads in separate cold processes still took 33.6 and 34.5 seconds. This measures a specific repeated-image fixture. The PDF heuristic can still miss scanned regions on pages containing selectable body text.
+
+**Limits.** The disk image and POSIX permission tests leave physical drive removal and macOS privacy permission revocation unverified. These were spot checks of visual contrast, focus and accessibility labels. Full VoiceOver speech, a complete keyboard-only workflow, Increase Contrast, macOS 14 runtime behaviour, Intel hardware and live cloud providers were outside this pass. No Developer ID signing, Apple submission or remote CI run was performed.
 
 ## Review and accessibility checks · 27 December 2026
 
@@ -56,7 +212,7 @@ The review window uses a resizable queue, preview and collapsible inspector, fol
 
 All 600 files were flagged as duplicates. Rescanning preserved the queue, no file was preselected, and the benchmark recorded no moves. These timings describe this fictional workload on one Mac.
 
-## Acceptance evidence
+## Earlier acceptance evidence (v0.1)
 
 | Milestone | Verified locally | Limits |
 | --- | --- | --- |
@@ -88,26 +244,26 @@ There were 15 samples in each of six groups. The first five per group were used 
 | Wrong category on supported files | 0/50 | 0/50 |
 | False matches on unrelated files | 0/10 | 0/10 |
 | Exact expected filename and destination | 45/50 | 45/50 |
-| Paths requiring correction against the reference | 5/50 | 5/50 |
-| Excluded by default review flags, before target checks | 5/50 | 0/50 |
+| Paths differing from the reference | 5/50 | 5/50 |
+| Excluded by default review flags, before target checks | 17/50 | 12/50 |
 | Correct paths with no competing correct proposal | 40/50 | 40/50 |
 
-The earlier classifier mistook an unrelated how-to document for an invoice. A numbered invoice or a heading now carries more weight than an incidental mention. Generic filenames such as `slides.pptx` also allow a numbered document heading to supply the lecture number. Five otherwise correct CV proposals competed for two names. These counts describe proposed outcomes. No benchmark documents were moved.
+**Change since v0.2.0.** Exact paths recovered from 33 to 45 and unique correct paths from 28 to 40. The twelve differences were lecture, lab, exam and invoice filenames ending in `-sample6`, `-sample9` or `-sample12`. For example, the proposed name for `COMP4106-Lab-7-sample6.docx` is now `COMP4106 – Lab 7.docx`. All twelve require manual selection because the suffix might matter. Five correct CV paths still compete for two names. No benchmark documents were moved, and no human time saving was measured.
 
 ### Local processing time
 
-The table reports median and nearest-rank 95th percentile in milliseconds from initiating local intake to a saved queue suggestion in the original evaluation run. It includes hashing, extraction, matching, duplicate checks and SQLite persistence. It excludes fixture generation, the four-second polling interval, the stability wait, screen drawing, user actions and downloads. Each engine ran on the same input and the order alternated by group of six. At these small sample sizes, p95 is the slowest observation in each row.
+The table reports median and nearest-rank 95th percentile in milliseconds from initiating local intake to a saved queue suggestion in the v0.2.1 clean run. It includes hashing, extraction, matching, duplicate checks and SQLite persistence. It excludes fixture generation, filesystem delivery, the stability wait, screen drawing, user actions and downloads. Each engine ran on the same input and the order alternated by group of six. At these small sample sizes, p95 is the slowest observation in each row.
 
 | Workload | Files per run | Built-in median / p95 | Configured median / p95 |
 | --- | ---: | ---: | ---: |
-| PDF text | 12 | 2.1 / 3.4 | 2.0 / 3.3 |
-| DOCX text | 12 | 2.2 / 2.5 | 2.1 / 2.8 |
-| PPTX text | 6 | 1.7 / 2.4 | 1.8 / 2.3 |
-| PPTX with image OCR | 6 | 72.3 / 93.4 | 75.9 / 93.9 |
-| Scanned PDF | 6 | 76.8 / 87.7 | 86.6 / 92.4 |
-| PNG | 6 | 71.3 / 78.7 | 71.6 / 77.9 |
-| JPEG | 6 | 71.2 / 86.5 | 77.9 / 83.7 |
-| HEIC | 6 | 96.2 / 103.3 | 91.9 / 94.5 |
+| PDF text | 12 | 2.4 / 3.2 | 2.4 / 2.9 |
+| DOCX text | 12 | 2.6 / 2.9 | 2.5 / 3.2 |
+| PPTX text | 6 | 2.1 / 2.1 | 2.4 / 2.6 |
+| PPTX with image OCR | 6 | 103.4 / 120.3 | 81.4 / 99.3 |
+| Scanned PDF | 6 | 95.0 / 121.3 | 99.8 / 133.6 |
+| PNG | 6 | 106.5 / 220.9 | 88.4 / 132.0 |
+| JPEG | 6 | 87.4 / 112.4 | 83.5 / 112.6 |
+| HEIC | 6 | 99.4 / 131.2 | 113.4 / 181.5 |
 
 ## Release checks
 
@@ -123,7 +279,7 @@ On the successful repeat, one download took about 0.85 s and the saved suggestio
 
 ### Storage, permissions and interruption
 
-- **Second volume.** Two folders on a mounted APFS disk image supported approval and undo with identical bytes. A proposal crossing from the image to the host volume stopped before creating a subfolder. After a forced quit just after a rename, the image was detached before recovery. Both folders showed as offline. Reattaching the image revealed one intact copy and an action marked for inspection. Recovery did not retry the move.
+- **Second volume.** Two folders on a mounted APFS disk image supported approval and undo with identical bytes. A proposal crossing from the image to the host volume stopped before creating a subfolder. After a forced quit just after a rename, the image was detached before recovery. Both folders showed as offline. Before the [30 December recovery fix](#folder-access-and-recovery), reattaching the image revealed one intact copy and an action marked for inspection. Recovery did not retry the move.
 - **Permissions.** Removing POSIX access to a temporary inbox blocked a pending approval with no move or history entry. The other watch processed a new document. Restoring access brought the first watch back online. Run `Scripts/test.sh --filter lostFolderAccessBlocksApprovalWhileOtherWatchContinues` as a non-root user. In the app, removing one watch also left the other usable.
 - **Interruptions.** A test worker stopped after writing its journal entry. Killing it before or after the rename left one copy with the original SHA-256 digest in all four move and undo cases. The recovered states were `failed` and `moved` for filing, then `moved` and `undone` for undo. In four further trials, a competing edit or newly occupied destination blocked the action without losing either file. A separate writer can still race the final source check.
 
@@ -146,11 +302,11 @@ For a human trial, run `swift Scripts/finder-trial.swift` with a fresh DocFlow s
 
 An isolated script test used stand-ins for the signing identity and Apple services. Missing credentials, a rejected submission, an invalid ticket and a failed distribution check all stopped the script. A simulated acceptance produced a test ZIP and a repeat refused to overwrite it. These simulations verified script behaviour only.
 
-For an authorised release, use a **Developer ID Application** identity and a preconfigured `notarytool` Keychain profile. Set `DOCFLOW_SIGN_IDENTITY` to the uppercase certificate fingerprint shown by `security find-identity -v -p codesigning` and `DOCFLOW_NOTARY_PROFILE` to the profile name. Keep credentials out of the repository. Only `Scripts/notarize.sh --submit` sends the signed archive to [Apple’s notary service](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution). The script waits for acceptance, staples the ticket to the app, repackages it, then checks the extracted signature, ticket and distribution policy before saving `dist/DocFlow-0.1.0-notarized.zip`.
+For an authorised release, use a **Developer ID Application** identity and a preconfigured `notarytool` Keychain profile. Set `DOCFLOW_SIGN_IDENTITY` to the uppercase certificate fingerprint shown by `security find-identity -v -p codesigning` and `DOCFLOW_NOTARY_PROFILE` to the profile name. Keep credentials out of the repository. Only `Scripts/notarize.sh --submit` sends the signed archive to [Apple’s notary service](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution). The script waits for acceptance, staples the ticket to the app, repackages it, then checks the extracted signature, ticket and distribution policy before saving `dist/DocFlow-0.2.1-notarized.zip`.
 
 ### Outstanding release checks
 
 - Repeat the storage checks on a disposable physical drive and test revocation in macOS Privacy & Security. No physical external drive was connected and system settings were left unchanged.
-- Test authorised shared-folder transitions and other providers. Unrecognised sync services and nonstandard sharing can escape detection. Measure time to a visible suggestion in the sandboxed app.
+- Test authorised shared-folder transitions and other providers. Unrecognised sync services and nonstandard sharing can escape detection. Repeat the sandbox timing trial with mixed OCR workloads and provider-backed files.
 - Run the matched trial with people before claiming time savings.
 - A Developer ID Application certificate was unavailable. Complete signing, notarisation, stapling and distribution checks before shipping a binary. Repeat the privacy review outside synced storage and exclude private paths, bookmarks, documents, databases and raw logs.

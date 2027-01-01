@@ -129,3 +129,81 @@ func lostFolderAccessBlocksApprovalWhileOtherWatchContinues() throws {
         #expect(try moves.history().isEmpty)
     }
 }
+
+@Test func interruptedFilingWaitsForAccessAndNeverReplays() throws {
+    for undo in [false, true] {
+        for afterRename in [false, true] {
+            let f = try Sample(), w = try f.workspace()
+            try w.connect(f.inbox, central: false)
+            try w.connect(f.output, central: true)
+            try w.add(f.source)
+            let plan = try w.propose(w.library.queue[0], relative: "Lab.pdf")
+            var action = Action(id: UUID(), batch: UUID(), date: Date(), original: plan.file, target: plan.target,
+                                phase: .pending, expected: plan.file, originalParent: plan.sourceParent)
+            if undo {
+                action = try w.perform(plan)
+                action.phase = .undoing
+                action.expected = try FileVersion.read(plan.target)
+            }
+            try w.moves.record(action)
+            if afterRename {
+                try f.fm.moveItem(at: action.expected.url, to: undo ? f.source : plan.target)
+            }
+
+            let away = f.dir.appending(path: "Offline")
+            try f.fm.moveItem(at: f.inbox, to: away)
+            let restarted = try f.workspace()
+            try restarted.poll()
+            #expect(try restarted.moves.history()[0].phase == action.phase)
+            try f.fm.moveItem(at: away, to: f.inbox)
+            try restarted.poll()
+            try restarted.poll()
+            let phase: Action.Phase = undo ? (afterRename ? .undone : .moved) : (afterRename ? .moved : .failed)
+            #expect(try restarted.moves.history().map(\.phase) == [phase])
+            #expect(restarted.library.queue.count == (phase == .failed ? 1 : 0))
+            let inInbox = undo == afterRename
+            #expect(try Data(contentsOf: inInbox ? f.source : plan.target) == Data("fictional lab".utf8))
+            #expect(!f.fm.fileExists(atPath: (inInbox ? plan.target : f.source).path))
+            if phase == .moved { _ = try restarted.undo(action.id) }
+        }
+    }
+}
+
+@Test func interruptedMoveRechecksBothPathsOnExplicitReconnect() throws {
+    let f = try Sample(), w = try f.workspace()
+    try w.connect(f.inbox, central: false)
+    try w.connect(f.output, central: true)
+    let plan = try f.plan(w.moves, "Lab.pdf")
+    try w.moves.record(Action(id: UUID(), batch: UUID(), date: Date(), original: plan.file, target: plan.target,
+                              phase: .pending, expected: plan.file, originalParent: plan.sourceParent))
+    let away = f.dir.appending(path: "Offline")
+    try f.fm.moveItem(at: f.output, to: away)
+    let restarted = try f.workspace()
+    #expect(try restarted.moves.history()[0].phase == .pending)
+    try f.fm.moveItem(at: away, to: f.output)
+    try Data("other".utf8).write(to: plan.target)
+    try restarted.connect(f.output, central: true)
+    #expect(try restarted.moves.history()[0].phase == .attention)
+    #expect(try Data(contentsOf: plan.target) == Data("other".utf8))
+    #expect(try Data(contentsOf: f.source) == Data("fictional lab".utf8))
+}
+
+@Test func inaccessibleDestinationExplainsHowToReconnectAndClearsOnReturn() throws {
+    let f = try Sample(), w = try f.workspace()
+    try w.connect(f.inbox, central: false)
+    try w.connect(f.output, central: true)
+    try w.add(f.source)
+    let item = try #require(w.library.queue.first)
+    let away = f.dir.appending(path: "Offline")
+    try f.fm.moveItem(at: f.output, to: away)
+    try w.poll()
+    let issue = try #require(w.destinationIssue(item, name: "Lab.pdf", folder: ""))
+    #expect(issue.message.contains("Filed") && issue.message.contains("Folders"))
+    #expect(w.previewBatch([item]).selected.isEmpty)
+    #expect(throws: Problem.self) { try w.propose(item, relative: "Lab.pdf") }
+    try f.fm.moveItem(at: away, to: f.output)
+    try w.poll()
+    #expect(w.destinationIssue(item, name: "Lab.pdf", folder: "") == nil)
+    #expect(w.library.queue == [item])
+    #expect(try w.moves.history().isEmpty)
+}

@@ -65,7 +65,8 @@ struct Inventory: Codable, Equatable {
                 for child in children {
                     guard let info = try? child.resourceValues(forKeys: keys), info.isSymbolicLink == false else { continue }
                     if info.isDirectory == true {
-                        if folder.recursive && info.isPackage == false { paths.append(child) }
+                        if folder.recursive && info.isPackage == false &&
+                            !DownloadMarker.extensions.contains(child.pathExtension.lowercased()) { paths.append(child) }
                     } else if !partial.contains(child.path), Self.supported(child),
                               let stamp = try? FileStamp.inspect(child), stamp.size > 0 || stamp.cloudOnly {
                         seen[child.path] = stamp
@@ -80,6 +81,10 @@ struct Inventory: Codable, Equatable {
         ["pdf", "png", "jpg", "jpeg", "heic", "heif", "docx", "pptx"].contains(file.pathExtension.lowercased())
             && !file.lastPathComponent.hasPrefix("~$")
     }
+}
+
+extension Library {
+    package var settling: Bool { inventories.values.contains { !$0.settling.isEmpty } }
 }
 
 extension Workspace {
@@ -128,6 +133,7 @@ extension Workspace {
     // Persist both observations so a restart during a download doesn't lose its final version.
     package func poll() throws {
         let before = library
+        let unavailable = offline
         var ready = [String: FileStamp]()
         if let root = library.central { updateAccess(root) }
         for folder in library.sources {
@@ -139,6 +145,10 @@ extension Workspace {
             if let old = library.inventories[folder.id] {
                 if let excluded = old.excluded {
                     next.excluded = excluded.intersection(next.seen.values.map(\.id))
+                    // An editor can atomically replace a baseline or dismissed document at the same path.
+                    for (path, oldStamp) in old.seen where excluded.contains(oldStamp.id) {
+                        if let newStamp = next.seen[path] { next.excluded?.insert(newStamp.id) }
+                    }
                 }
                 for (path, stamp) in next.seen {
                     if next.excluded?.contains(stamp.id) == true { continue }
@@ -151,6 +161,22 @@ extension Workspace {
                 library.queue.removeAll { removed.contains($0.url.path) }
             }
             library.inventories[folder.id] = next
+        }
+        if !unavailable.isSubset(of: offline) { try recoverInterruptedActions() }
+        // Give small PDFs one turn before a scan can occupy the serial reader.
+        if !deferredBatch && ready.count > 1 {
+            let small = ready.filter { $0.value.size <= 256 * 1024 && $0.key.lowercased().hasSuffix(".pdf") }
+            if !small.isEmpty && small.count < ready.count {
+                for id in library.sources.map(\.id) {
+                    for (path, stamp) in ready where small[path] == nil && library.inventories[id]?.seen[path] == stamp {
+                        library.inventories[id]?.settling[path] = stamp
+                    }
+                }
+                ready = small
+                deferredBatch = true
+            }
+        } else {
+            deferredBatch = false
         }
         if !ready.isEmpty { try enqueue(ready) }
         if before != library { try save() }

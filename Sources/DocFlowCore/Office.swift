@@ -1,4 +1,5 @@
 import CArchive
+import CryptoKit
 import Foundation
 
 // Only read text parts and embedded image bytes. Never expand to disk or follow relationships.
@@ -8,6 +9,8 @@ enum Office {
         let limit = Problem("Office document exceeds the safe reading limits.")
         let prefix = slides ? "ppt/" : "word/"
         var result = Reading()
+        var mediaCount = 0
+        var recognised = [SHA256.Digest: String]()
         var foundBody = false
         try data.withUnsafeBytes { bytes in
             guard let archive = archive_read_new() else { throw damaged }
@@ -45,10 +48,20 @@ enum Office {
                     if body { foundBody = true }
                 } else {
                     try autoreleasepool {
-                        guard result.ocrCount < 256 else { throw limit }
+                        mediaCount += 1
+                        guard mediaCount <= 256 else { throw limit }
+                        // Preserve every occurrence, but only recognise identical bytes once per document.
+                        let digest = SHA256.hash(data: part)
+                        if let text = recognised[digest] {
+                            result.text += "\n" + text
+                            return
+                        }
                         result.ocrCount += 1
-                        do { result.text += "\n" + (try Reader.imageText(part)) }
-                        catch { result.unreadable += 1 }
+                        do {
+                            let text = try Reader.imageText(part)
+                            recognised[digest] = text
+                            result.text += "\n" + text
+                        } catch { result.unreadable += 1 }
                     }
                 }
             }

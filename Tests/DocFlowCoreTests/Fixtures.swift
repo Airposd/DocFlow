@@ -31,7 +31,7 @@ enum Fiction {
         return bytes as Data
     }
 
-    static func pdf(_ text: String, scan: String? = nil, numbered: Bool = false, locked: Bool = false) -> Data {
+    static func pdf(_ text: String, scan: String? = nil, footer: String? = nil, locked: Bool = false) -> Data {
         let bytes = NSMutableData()
         var rect = box
         let context = CGContext(consumer: CGDataConsumer(data: bytes)!, mediaBox: &rect, locked ? [kCGPDFContextUserPassword: "fiction", kCGPDFContextOwnerPassword: "test"] as CFDictionary : nil)!
@@ -43,7 +43,7 @@ enum Fiction {
         if let scan {
             context.beginPDFPage(nil)
             context.draw(image(scan), in: box)
-            if numbered { draw("2", context, size: 24, at: 30) }
+            if let footer { draw(footer, context, size: 24, at: 30) }
             context.endPDFPage()
         }
         context.closePDF()

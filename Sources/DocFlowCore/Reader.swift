@@ -30,7 +30,7 @@ package enum Reader {
                     guard let page = doc.page(at: index) else { result.unreadable += 1; return }
                     let text = page.string ?? ""
                     result.text += "\n" + text
-                    if text.filter(\.isLetter).count < 12 {
+                    if needsOCR(page, text: text) {
                         result.ocrCount += 1
                         do {
                             let image = page.thumbnail(of: CGSize(width: 2000, height: 2000), for: .cropBox)
@@ -47,6 +47,21 @@ package enum Reader {
         case "png", "jpg", "jpeg", "heic", "heif": return Reading(text: try imageText(data), ocrCount: 1)
         default: throw Problem("Unsupported file format.")
         }
+    }
+
+    private static func needsOCR(_ page: PDFPage, text: String) -> Bool {
+        let letters = text.lazy.filter(\.isLetter).prefix(12).count
+        if letters == 0 { return true }
+        // Short digital headings can be complete. Keep OCR for short overlays on scans.
+        var resources, objects: CGPDFDictionaryRef?
+        guard let dictionary = page.pageRef?.dictionary,
+              CGPDFDictionaryGetDictionary(dictionary, "Resources", &resources), let resources else { return letters < 12 }
+        let embedded = CGPDFDictionaryGetDictionary(resources, "XObject", &objects)
+        if embedded && letters < 12 { return true }
+        if !embedded && letters >= 12 { return false }
+        let box = page.bounds(for: .cropBox)
+        let body = box.insetBy(dx: 0, dy: box.height * 0.1)
+        return page.selection(for: body)?.string?.contains(where: \.isLetter) != true
     }
 
     static func imageText(_ data: Data) throws -> String {

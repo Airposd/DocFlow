@@ -1,9 +1,12 @@
 import SwiftUI
+import Combine
 import DocFlowCore
 
 @main
 struct DocFlow: App {
     @StateObject private var model = Model()
+    @NSApplicationDelegateAdaptor(QuickStatus.self) private var quick
+    @Environment(\.openSettings) private var openSettings
     @Environment(\.openWindow) private var openWindow
 
     var body: some Scene {
@@ -11,26 +14,28 @@ struct DocFlow: App {
             Dashboard(model: model)
                 .environment(\.locale, model.language.locale)
                 .frame(minWidth: 950, minHeight: 620)
-                .onAppear { NSApp.activate() }
+                .onAppear {
+                    quick.connect(model, open: {
+                        openWindow(id: "review")
+                        NSApp.activate()
+                    }, settings: {
+                        openSettings()
+                        NSApp.activate()
+                    })
+                    NSApp.activate()
+                }
         }
         .defaultSize(width: 1200, height: 760)
-        .commands { SidebarCommands() }
+        .commands {
+            SidebarCommands()
+            CommandGroup(after: .sidebar) {
+                Button(model.language.string("Quick Organise")) { quick.toggle() }
+                    .keyboardShortcut("o", modifiers: [.command, .shift])
+            }
+        }
         Settings {
             Preferences(model: model)
                 .environment(\.locale, model.language.locale)
-        }
-        MenuBarExtra {
-            Button(String(format: model.language.string("Review documents (%lld)"), model.library.queue.count)) {
-                openWindow(id: "review")
-                NSApp.activate()
-            }
-            Divider()
-            SettingsLink { Text(model.language.string("Settings…")) }
-                .keyboardShortcut(",")
-            Button(model.language.string("Quit DocFlow")) { NSApp.terminate(nil) }.keyboardShortcut("q")
-        } label: {
-            Image(systemName: "doc.on.doc")
-            if !model.library.queue.isEmpty { Text("\(model.library.queue.count)") }
         }
     }
 }
@@ -106,22 +111,34 @@ final class Model: ObservableObject {
     @Published var selected: UUID? {
         didSet {
             if let selected, drafts[selected] == nil, let item = library.queue.first(where: { $0.id == selected }) {
-                drafts[selected] = Draft(item.suggestion)
+                drafts[selected] = Draft(item)
             }
         }
     }
     private var drafts = [UUID: Draft]()
     var draft: Draft? { selected.flatMap { drafts[$0] } }
+    func draft(for item: Review) -> Draft {
+        if let existing = drafts[item.id] { return existing }
+        let draft = Draft(item)
+        drafts[item.id] = draft
+        return draft
+    }
+
     lazy var ruleEdits = RuleEdits(library.rules)
 
-    var editedItems: Set<UUID> {
-        Set(library.queue.compactMap { item in
-            guard let draft = drafts[item.id] else { return nil }
-            return draft.name != item.suggestion.name || draft.folder != item.suggestion.folder ? item.id : nil
-        })
+    var edits: [UUID: DraftEdit] {
+        var paths = [UUID: DraftEdit]()
+        for item in library.queue {
+            guard let draft = drafts[item.id] else { continue }
+            if draft.manual != nil || draft.name != item.suggestion.name || draft.folder != item.suggestion.folder {
+                paths[item.id] = draft.edit
+            }
+        }
+        return paths
     }
     @Published var inspectorShown = true
-    @Published var busy = false
+    @Published private(set) var progress: LocalizedStringKey?
+    var busy: Bool { progress != nil }
     @Published private(set) var loading = true
     @Published var batchPresented = false
     @Published var result: ResultNotice?
@@ -149,8 +166,13 @@ final class Model: ObservableObject {
         }
     }
 
-    private var polling = false
+    @Published private(set) var analysing = false
     var items: [Review] { library.queue.filter { ($0.availability == .local) == (section != .online) } }
+    var destinationOffline: Bool { library.central.map { offline.contains($0.id) } ?? false }
+
+    func sourceOffline(_ item: Review) -> Bool {
+        !library.sources.contains { $0.covers(item.url) && !offline.contains($0.id) }
+    }
 
     func restoreSelection() {
         guard section == .review || section == .online else { return }
@@ -160,38 +182,82 @@ final class Model: ObservableObject {
         }
     }
 
+    private var events: FolderEvents?
+    private var timer: Timer?
+    private var wake: AnyCancellable?
+    private var scheduled: Task<Void, Never>?
+    private var dirty = false
+    private var retries = 0
+
     init() {
+        wake = NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)
+            .sink { [weak self] _ in
+                Task { @MainActor in self?.monitor() }
+            }
         run { w in try w.poll(); return nil }
-        Timer.scheduledTimer(withTimeInterval: 4, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.refresh() }
+    }
+
+    private func monitor() {
+        timer?.invalidate()
+        let folders = library.sources + [library.central].compactMap { $0 }
+        let paths = folders.filter { !offline.contains($0.id) }.map { $0.url.path }
+        events = FolderEvents(paths: paths) { [weak self] in self?.schedule() }
+        guard !folders.isEmpty else { return }
+        let interval: TimeInterval = events == nil || !offline.isEmpty ? 4 : 30
+        timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.schedule() }
+        }
+        schedule()
+    }
+
+    private func schedule(retry: Bool = false) {
+        if !retry { retries = 0 }
+        guard scheduled == nil else { return }
+        scheduled = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(retry || self?.library.settling == true ? 650 : 160))
+            guard let self else { return }
+            scheduled = nil
+            guard !busy, !analysing, confirmation == nil else { dirty = true; return }
+            dirty = false
+            analysing = true
+            run(background: true) { w in try w.poll(); return nil }
         }
     }
 
-    func refresh() {
-        guard !polling, !busy, !library.sources.isEmpty, confirmation == nil else { return }
-        polling = true
-        run(background: true) { w in try w.poll(); return nil }
-    }
-
-    func run(background: Bool = false, _ work: @escaping (Workspace) throws -> LocalizedStringKey?) {
+    func run(background: Bool = false, progress: LocalizedStringKey = "Working…",
+             _ work: @escaping (Workspace) throws -> LocalizedStringKey?) {
         guard !busy else { return }
-        if !background { busy = true }
+        if !background { self.progress = progress }
+        let previouslyOffline = offline
         queue.async { [worker] in
             do {
                 let w = try worker.get()
                 let result = Result { try work(w) }
                 let library = w.library, offline = w.offline
-                let actions = background ? [] : try w.moves.history()
+                let reconnected = !previouslyOffline.isSubset(of: offline)
+                let actions = !background || reconnected ? try w.moves.history() : nil
                 DispatchQueue.main.async {
+                    let changed = self.loading || self.library.sources != library.sources ||
+                        self.library.central != library.central || self.offline != offline
                     if self.library != library {
                         self.library = library
                         let pending = Set(library.queue.map(\.id))
                         self.drafts = self.drafts.filter { pending.contains($0.key) }
                     }
                     if self.loading { self.loading = false }
-                    if !background { self.actions = actions; self.busy = false }
-                    else { self.polling = false }
+                    if let actions { self.actions = actions }
+                    if !background { self.progress = nil }
+                    else { self.analysing = false }
                     if self.offline != offline { self.offline = offline }
+                    if changed {
+                        for draft in self.drafts.values { draft.invalidate() }
+                        self.monitor()
+                    }
+                    else if self.dirty { self.schedule() }
+                    else if library.settling && self.retries < 4 {
+                        self.retries += 1
+                        self.schedule(retry: true)
+                    }
                     self.restoreSelection()
                     do { if let message = try result.get() { self.status = message } }
                     catch { self.error = error.localizedDescription }
@@ -199,7 +265,7 @@ final class Model: ObservableObject {
             } catch {
                 DispatchQueue.main.async {
                     if self.loading { self.loading = false }
-                    if background { self.polling = false } else { self.busy = false }
+                    if background { self.analysing = false } else { self.progress = nil }
                     self.error = error.localizedDescription
                 }
             }
@@ -215,13 +281,20 @@ final class Model: ObservableObject {
         guard panel.runModal() == .OK, let url = panel.url else { return }
         run { w in
             try w.connect(url, central: central)
-            return "Connected \(url.lastPathComponent)"
+            return central ? "Destination connected" : "Connected \(url.lastPathComponent)"
         }
     }
 
     func scan(_ folder: Folder) {
         section = .review
-        run { w in try w.scan(folder.id); return "Scanned \(folder.url.lastPathComponent)" }
+        run(progress: "Scanning \(folder.url.lastPathComponent)…") { w in
+            let existing = Set(w.library.queue.map(\.id))
+            try w.scan(folder.id)
+            let added = w.library.queue.filter { !existing.contains($0.id) }.count
+            if added == 0 { return "No new documents in \(folder.url.lastPathComponent)" }
+            return added == 1 ? "Added 1 document from \(folder.url.lastPathComponent)"
+                              : "Added \(added) documents from \(folder.url.lastPathComponent)"
+        }
     }
 
     func preview<Value: Sendable>(_ check: @escaping @Sendable (Workspace) -> Value?) async -> Value? {
@@ -232,9 +305,10 @@ final class Model: ObservableObject {
         }
     }
 
-    func batch(_ items: [Review]) {
+    func batch(_ items: [Review], edits: [UUID: DraftEdit]) {
         batchPresented = false
-        run { w in self.report(w.approveBatch(items), undo: false) }
+        let live = self.edits
+        run { w in self.report(w.approveBatch(items, edits: live, displayed: edits), undo: false) }
     }
 
     func restore(_ items: [Action]) {

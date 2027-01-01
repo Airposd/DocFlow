@@ -17,10 +17,11 @@ struct ResultNotice: Identifiable {
 
 private final class Selection: ObservableObject {
     let items: [Review]
+    let edits: [UUID: DraftEdit]
     @Published var selected = Set<UUID>()
     @Published var issues: [UUID: String]?
 
-    init(_ items: [Review]) { self.items = items }
+    init(_ items: [Review], edits: [UUID: DraftEdit]) { self.items = items; self.edits = edits }
 }
 
 struct BatchSelection: View {
@@ -29,17 +30,22 @@ struct BatchSelection: View {
 
     init(model: Model) {
         self.model = model
-        _selection = StateObject(wrappedValue: Selection(model.items))
+        _selection = StateObject(wrappedValue: Selection(model.items, edits: model.edits))
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Review batch").font(.title2.bold())
-            Text("Only the names below will be used. Approve individual edits in Review. Confirm sharing changes separately.")
+            Text("Check the final paths below. Edited files start unchecked. Confirm sharing changes separately.")
                 .foregroundStyle(.secondary)
             if let root = model.library.central {
                 Label(root.url.path, systemImage: "folder")
                     .font(.callout).textSelection(.enabled)
+            }
+            if model.destinationOffline {
+                Label("Destination unavailable. Reconnect it in Folders to continue.",
+                      systemImage: "exclamationmark.triangle")
+                    .font(.headline)
             }
             List(selection.items) { item in
                 Toggle(isOn: Binding(get: { selection.selected.contains(item.id) }, set: { value in
@@ -47,7 +53,7 @@ struct BatchSelection: View {
                 })) {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(item.url.lastPathComponent).font(.headline)
-                        Label(item.suggestion.relative, systemImage: "arrow.right")
+                        Label(item.path(using: selection.edits), systemImage: "arrow.right")
                             .foregroundStyle(.secondary)
                         if item.duplicate {
                             Label {
@@ -61,7 +67,7 @@ struct BatchSelection: View {
                         } else if item.suggestion.uncertain {
                             Label("Uncertain suggestion", systemImage: "questionmark.circle")
                         }
-                        if let issue = selection.issues?[item.id] {
+                        if let issue = selection.issues?[item.id], issue != item.issue {
                             Label(model.language.message(issue), systemImage: "exclamationmark.triangle")
                         }
                     }
@@ -81,14 +87,14 @@ struct BatchSelection: View {
                 Spacer()
                 Button("Cancel") { model.batchPresented = false }.keyboardShortcut(.cancelAction)
                 Button("Approve \(selection.selected.count)") {
-                    model.batch(selection.items.filter { selection.selected.contains($0.id) })
-                }.disabled(selection.selected.isEmpty).buttonStyle(.borderedProminent)
+                    model.batch(selection.items.filter { selection.selected.contains($0.id) }, edits: selection.edits)
+                }.disabled(selection.selected.isEmpty || model.destinationOffline).buttonStyle(.borderedProminent)
             }
         }.padding(22).frame(width: 650, height: 525)
             .task {
                 guard selection.issues == nil else { return }
-                let preview = await model.preview { [items = selection.items, edited = model.editedItems] in
-                    $0.previewBatch(items, edited: edited)
+                let preview = await model.preview { [items = selection.items, edits = selection.edits] in
+                    $0.previewBatch(items, edits: edits)
                 }
                 guard !Task.isCancelled else { return }
                 selection.selected = preview?.selected ?? []

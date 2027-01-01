@@ -119,11 +119,67 @@ private func batchSample(_ count: Int) throws -> (Sample, Workspace) {
     let (f, w) = try batchSample(2)
     let items = w.library.queue
     let edited = items[0], unchanged = items[1]
-    let preview = w.previewBatch(items, edited: [edited.id])
+    let preview = w.previewBatch(items, edits: [edited.id: DraftEdit(name: "New draft.pdf", folder: "Labs")])
     #expect(preview.selected == [unchanged.id])
     #expect(preview.issues[edited.id] != nil)
     #expect(w.previewBatch(items).selected == [edited.id, unchanged.id])
     #expect(w.library.queue == items)
     #expect(try w.moves.history().isEmpty)
     #expect(try f.fm.contentsOfDirectory(atPath: f.output.path).isEmpty)
+}
+
+@Test func batchUsesDisplayedEditsChecksCollisionsAndRestoresBytes() throws {
+    let (f, w) = try batchSample(4)
+    let items = w.library.queue
+    let first = items[0], second = items[1], third = items[2], fourth = items[3]
+    var edits = [first.id: DraftEdit(name: "汇总.pdf", folder: "Custom"),
+                 second.id: DraftEdit(name: "汇总.pdf", folder: "custom"),
+                 third.id: DraftEdit(name: "Changed.pdf", folder: "Course/One")]
+    let preview = w.previewBatch(items, edits: edits)
+    #expect(preview.selected == [fourth.id])
+    #expect(preview.issues[first.id] == preview.issues[second.id])
+    #expect(w.approveBatch([first, second], edits: edits).completed == 0)
+    edits[second.id] = DraftEdit(name: "wrong/path.pdf", folder: "Custom")
+    try Data("unrelated".utf8).write(to: third.url, options: .atomic)
+    let report = w.approveBatch(items, edits: edits)
+    #expect(report.completed == 2 && report.pending.count == 2)
+    let editedPath = f.output.appending(path: "Custom/汇总.pdf")
+    #expect(try FileVersion.read(editedPath).hash == first.version?.hash)
+    #expect(try String(contentsOf: third.url) == "unrelated")
+    #expect(f.fm.fileExists(atPath: second.url.path))
+    #expect(!f.fm.fileExists(atPath: f.output.appending(path: first.suggestion.relative).path))
+    #expect(w.approveBatch([first], edits: edits).completed == 0)
+    #expect(try w.undoBatch(w.moves.history()).completed == 2)
+    #expect(try FileVersion.read(first.url) == first.version)
+    #expect(try FileVersion.read(fourth.url) == fourth.version)
+}
+
+@Test @MainActor func sharedDraftEditsRequireCurrentValidation() throws {
+    let (f, w) = try batchSample(2)
+    let item = w.library.queue[0], draft = Draft(item)
+    draft.name = "Lab Practice.pdf"
+    draft.folder = "Practical"
+    let stale = draft.edit
+    #expect(w.approveBatch([item], edits: [item.id: stale]).completed == 0)
+    draft.apply(w.assess(item, name: draft.name, manual: draft.manual), id: draft.checkID)
+    #expect(draft.edit != stale)
+    let edit = draft.edit
+    #expect(edit.relative == "Practical/Lab Practice.pdf")
+    #expect(try w.moves.history().isEmpty)
+    let plan = try w.propose(item, relative: draft.relative)
+    try w.perform(plan)
+    #expect(throws: Problem.self) { try w.perform(plan) }
+    #expect(try w.moves.history().count == 1)
+    #expect(try FileVersion.read(f.output.appending(path: edit.relative)).hash == item.version?.hash)
+}
+
+@Test func changedBatchDraftDoesNotBlockOtherSelections() throws {
+    let (f, w) = try batchSample(2)
+    let items = w.library.queue
+    let displayed = [items[0].id: DraftEdit(name: "Shown.pdf", folder: "Custom")]
+    let live = [items[0].id: DraftEdit(name: "Changed.pdf", folder: "Custom")]
+    let report = w.approveBatch(items, edits: live, displayed: displayed)
+    #expect(report.completed == 1 && report.pending.map(\.file) == [items[0].url.lastPathComponent])
+    #expect(try FileVersion.read(items[0].url) == items[0].version)
+    #expect(try FileVersion.read(f.output.appending(path: items[1].suggestion.relative)).hash == items[1].version?.hash)
 }

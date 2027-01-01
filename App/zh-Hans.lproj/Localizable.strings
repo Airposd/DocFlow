@@ -6,6 +6,8 @@
 "Changing the language keeps your filenames, folders and custom rules as they are." = "更改语言不会影响文件名、文件夹或自定义规则。";
 "Files stay in place until you approve a move." = "只有你批准后，DocFlow 才会移动文件。";
 "Loading documents…" = "正在载入文档…";
+"Working…" = "正在处理…";
+"Scanning %@…" = "正在扫描「%@」…";
 "1 document" = "1 份文档";
 "%lld documents" = "%lld 份文档";
 "Hide inspector" = "隐藏检查器";
@@ -42,7 +44,17 @@
 "Reconnect folders" = "重新连接文件夹";
 "Reconnect by selecting this folder again." = "请重新选择此文件夹以恢复连接。";
 "Connected %@" = "已连接 %@";
-"Scanned %@" = "已扫描 %@";
+"No new documents in %@" = "「%@」中没有新文档";
+"Added 1 document from %@" = "已从「%@」添加 1 份文档";
+"Added %lld documents from %@" = "已添加 %lld 份来自「%@」的文档";
+"Destination connected" = "已连接目标文件夹";
+"Source folder unavailable" = "源文件夹不可用";
+"Destination unavailable" = "目标文件夹不可用";
+"Destination unavailable. Reconnect it in Folders to continue." = "目标文件夹不可用。请在「文件夹」中重新连接后继续。";
+"Watching paused" = "监控已暂停";
+"Reconnect a watched folder to check for new documents." = "请重新连接受监控的文件夹，以检查是否有新文档。";
+"Open Folders" = "打开文件夹设置";
+"Reconnect the folders to check this interrupted action. DocFlow won’t repeat it." = "重新连接文件夹后，DocFlow 会检查这次中断的操作，不会重复移动文件。";
 "Destination disconnected" = "已断开目标文件夹的连接";
 "Watch updated" = "已更新监控设置";
 "Folder removed" = "已移除文件夹";
@@ -59,6 +71,7 @@
 "Zoom in" = "放大";
 "Fit" = "适应";
 "Fit page" = "适应页面";
+"Fit width" = "适应宽度";
 "Loading preview…" = "正在载入预览…";
 "Preview after download" = "下载后即可预览";
 "No pending downloads" = "没有待下载的文件";
@@ -79,6 +92,9 @@
 "Check again" = "重新检查";
 "Change the proposed filename. The file stays in place until you approve." = "仅更改建议的文件名。批准后才会移动文件。";
 "Enter a valid filename without a slash." = "请输入有效的文件名，不能包含斜杠。";
+"The filename is too long. Shorten it and try again." = "文件名过长，请缩短后重试。";
+"Remove the repeated file extension." = "请删除重复的文件扩展名。";
+"The destination shows the full name with the original extension." = "目标位置会显示完整文件名，并保留原文件的扩展名。";
 "Keep the original file extension." = "请保留原文件的扩展名。";
 "Enter a subfolder like Finance/Invoices, or leave it empty." = "请输入子文件夹路径（例如 Finance/Invoices），也可以留空。";
 "Cannot check this destination. Check folder access." = "无法检查目标位置。请确认文件夹访问权限。";
@@ -159,7 +175,7 @@
 /* Batch and history */
 "Review batch" = "批量审核";
 "Checking destinations…" = "正在检查目标位置…";
-"Only the names below will be used. Approve individual edits in Review. Confirm sharing changes separately." = "批量操作只使用下方列出的文件名。单独修改的文件名需在「待审核」中逐一批准。共享状态的变更也需单独确认。";
+"Check the final paths below. Edited files start unchecked. Confirm sharing changes separately." = "请核对下方的最终路径。修改过的文件默认不勾选。共享状态的变更需单独确认。";
 "%lld of %lld selected" = "已选 %lld 项，共 %lld 项";
 "Approve %lld" = "批准 %lld 项";
 "%lld moved" = "已移动 %lld 项";
@@ -190,11 +206,13 @@
 "This file was edited. Restore its current contents to the original location?" = "文件已被编辑。要将当前版本移回原来的位置吗？";
 "Confirm this file separately." = "请单独确认此文件。";
 "That name is taken or unavailable. Choose another name." = "此文件名已被占用或不可用。请选择其他名称。";
+"The original name is in use. Check the original folder in Finder, then retry Undo when the name is free." = "原文件名已被占用。请在访达中检查原文件夹，等文件名可用后再点按「撤销」。";
 "A download is using this name. Wait or choose another name." = "正在下载的文件占用了这个名称。请等待下载完成或换个名称。";
 "This file may still be downloading. Wait for it to finish and review it again." = "此文件可能仍在下载。请等待下载完成后再审核。";
 "Could not check for unfinished downloads. Check folder access." = "无法检查是否有未完成的下载。请确认文件夹访问权限。";
 "Another proposal uses the same destination. Change one name first." = "另一项建议使用了相同的目标路径。请先修改其中一个文件名。";
-"Edited in Review. Selecting this file uses the original suggestion." = "你在「待审核」中修改过此项。勾选后将使用原建议。";
+"Edited in Review. Select to use the path shown." = "已修改。勾选后将使用此处显示的路径。";
+"Check this edit in Review before approving." = "请先在「待审核」中检查这项修改。";
 "Enter a category, relative folder and at least one complete condition for each rule." = "请为每条规则填写类别、有效的相对子文件夹路径，以及至少一个完整的条件。";
 "Use a relative path and keep the file extension. Avoid empty, hidden or invalid names." = "请使用相对路径并保留文件扩展名。文件名和文件夹名称不能为空、以点开头或包含无效字符。";
 "Choose a folder on the same storage volume." = "请选择同一存储卷上的文件夹。";
@@ -242,3 +260,27 @@
 "Office document exceeds the safe reading limits." = "Office 文档超出安全读取上限。";
 "Unsupported Office XML." = "不支持此 Office XML 格式。";
 "Could not read Office text." = "无法读取 Office 文档中的文字。";
+
+/* Live suggestions */
+"University / Coursework" = "大学 / 课程作业";
+"Kept the original name because it is descriptive." = "原文件名已清楚说明内容，建议保留。";
+"Automatic folder" = "自动推荐文件夹";
+"Manual folder" = "手动指定文件夹";
+"Use automatic" = "恢复自动推荐";
+"The filename and other evidence disagree. Choose a folder to confirm." = "文件名与文档内容或规则不一致。请先选择文件夹。";
+"The document number differs from the filename. Check both before approving." = "文件名与文档中的编号不一致。请核对后再确认。";
+"The document matches the shorter name. Check the numbered suffix before filing." = "文档内容与简化后的文件名相符。请确认是否需要保留末尾的编号。";
+
+/* Quick Organise */
+"Quick Organise" = "快速整理";
+"Choose document" = "选择文档";
+"Checking documents…" = "正在检查文档…";
+"Continue in Review" = "前往待审核页面";
+"Choose your folders to get started." = "请先选择要监控的文件夹和目标文件夹。";
+"Choose subfolder" = "选择子文件夹";
+"Preview" = "预览";
+"Watching" = "正在监控";
+"Keep original" = "保留原名";
+"Restore the original filename without moving the file." = "恢复原文件名，文件仍保留在原处。";
+"Later" = "稍后";
+"Confirm" = "确认";
