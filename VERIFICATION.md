@@ -11,16 +11,16 @@ Test machine — Apple M3, macOS 27.3, arm64, Apple Swift 6.4, Command Line Tool
 | `Scripts/test.sh --no-parallel` | v0.2.1 build 4 passed 92 tests in 16.728 s from a clean copy. The build 3 baseline passed 90 tests in 11.230 s on this run. |
 | `Scripts/build.sh` | Release compilation and local ad-hoc signing passed. The script strips local debug paths before signing. |
 | `codesign --verify --strict --verbose=2` | Passed on the staged bundle and a clean ZIP extraction. The loose app passes ordinary verification. See the Finder metadata caveat below. |
-| `Scripts/demo.sh` | The clean render matched the checked-in GIF byte for byte. The five frames show a lab edit, approval, blocked invoice and verified restore after reopening the database. |
+| `Scripts/demo.sh` | The five-frame GIF combines Quick Organise screenshots with the integration test’s filenames and paths. The test verifies the edited move, blocked invoice and byte-for-byte restore after reopening the database. |
 | `plutil -lint` and `bash -n` | The app property list, entitlements, localisations and four shell scripts passed. |
 
 The repeat run used a clean source archive and a separate build directory. The Command Line Tools linker issued missing search-path warnings for optional developer library and framework directories. Compilation, linking and test execution still succeeded.
 
-The packaging script checks the executable for home and temporary build paths. The repository excludes build products, databases and raw logs. The three [screenshots](docs/images) show only fictional files in an isolated app. Removing capture metadata left the decoded pixels unchanged. The [walkthrough](docs/images/walkthrough.gif) uses synthetic filenames and outcomes from the integration test.
+The packaging script checks the executable for home and temporary build paths. The repository excludes build products, databases and raw logs. The six [screenshots](docs/images) show an isolated v0.2.1 session with fictional files. In Quick Organise, confirming the edited lab moved it byte for byte. The occupied invoice name disabled Confirm. Undo restored the lab at its original path, and both invoices matched their original bytes. The [walkthrough](docs/images/walkthrough.gif) uses three of these captures. Its renderer reads the checked-in images and test output without recording the screen.
 
 ## DocFlow v0.2.1 build 4 · 1 January 2027
 
-**Naming.** The same 20 cases went from 18 to 20 expected results, including two abstentions. Both misses informed the fixes, so this is now a regression check. The 90-document benchmark and its labels were unchanged. Built-in suggestions matched 45 of 50 expected paths, configured rules matched 50 of 50, and both ignored all ten unrelated files.
+**Naming.** The same 20 cases went from 18 to 20 expected results, including two abstentions. Both misses informed the fixes, so this is now a regression check. The 90-document benchmark and its labels were unchanged. Built-in rules matched 45 of 50 categories and configured rules matched 50 of 50. Both matched 45 of 50 expected paths and ignored all ten unrelated files.
 
 **Approval.** In a six-row batch, only the invoice and the clearly identified lab named `文件.pdf` started selected. The shorter name for `ECON3092-Lab-02-export36.pdf` matched the heading “ECON3092 Lab 2” but stayed unchecked. Two duplicates and a document with conflicting course codes also stayed unchecked. Additional tests cover zero-padded lectures and coursework, invoice IDs, dates, numbered Chinese filenames and custom rules.
 

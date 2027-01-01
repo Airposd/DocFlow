@@ -2,7 +2,7 @@ import AppKit
 import ImageIO
 import UniformTypeIdentifiers
 
-// Render only the sanitised rows from the integration test. No screen or audio capture.
+// Pair the integration test's results with fixed captures of the fictional app session.
 let prefix = "DEMO_TRACE "
 var steps = [[String]]()
 while let line = readLine() {
@@ -10,42 +10,64 @@ while let line = readLine() {
         steps = try JSONDecoder().decode([[String]].self, from: Data(line.dropFirst(prefix.count).utf8))
     }
 }
-guard steps.count == 5, steps.allSatisfy({ $0.count == 5 }) else { fatalError("No verified demo trace") }
+let scenes = [
+    ("Review", "quick", "Check the suggestion", "DocFlow recognises the course code\nand lab number in a new download.", "Suggested name"),
+    ("Edit", "quick-edit", "Add a detail", "Type “(Practice)” after the lab number.\nThe PDF stays in Inbox.", "Edited name"),
+    ("Approve", "quick-edit", "Confirm the move", "Check the destination, then choose\nConfirm to file the lab.", "Approved subfolder"),
+    ("Conflict", "quick-undo", "That name is taken", "Another invoice already has this name.\nBoth files stay where they are.", "Existing file"),
+    ("Undo", "quick-undo", "Bring the lab back", "Choose Undo beside the lab. Its original\nname, folder and contents are restored.", "Back in Inbox")
+]
+guard steps.allSatisfy({ $0.count == 5 }), steps.map({ $0[0] }) == scenes.map({ $0.0 }) else {
+    fatalError("No matching demo trace")
+}
 let url = URL(fileURLWithPath: "dist/DocFlow-demo.gif")
 let gif = CGImageDestinationCreateWithURL(url as CFURL, UTType.gif.identifier as CFString, steps.count, nil)!
 CGImageDestinationSetProperties(gif, [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFLoopCount: 0]] as CFDictionary)
-let ink = NSColor(srgbRed: 0.07, green: 0.16, blue: 0.22, alpha: 1)
-let green = NSColor(srgbRed: 0.03, green: 0.44, blue: 0.37, alpha: 1)
-let gray = NSColor(srgbRed: 0.32, green: 0.39, blue: 0.45, alpha: 1)
+let ink = NSColor(srgbRed: 0.06, green: 0.16, blue: 0.28, alpha: 1)
+let teal = NSColor(srgbRed: 0.02, green: 0.42, blue: 0.39, alpha: 1)
+let gray = NSColor(srgbRed: 0.26, green: 0.35, blue: 0.44, alpha: 1)
 
-func draw(_ text: String, x: Int, y: Int, size: CGFloat, color: NSColor, bold: Bool = false) {
+func draw(_ text: String, y: Int, size: CGFloat, color: NSColor, bold: Bool = false) {
     let attributes: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: size, weight: bold ? .semibold : .regular),
                                                      .foregroundColor: color]
-    (text as NSString).draw(at: CGPoint(x: x, y: y), withAttributes: attributes)
+    precondition((text as NSString).size(withAttributes: attributes).width <= 538, "Caption too wide: \(text)")
+    (text as NSString).draw(at: CGPoint(x: 60, y: y), withAttributes: attributes)
 }
 
-for (i, row) in steps.enumerated() {
-    let context = CGContext(data: nil, width: 960, height: 560, bitsPerComponent: 8, bytesPerRow: 0,
+for (i, scene) in scenes.enumerated() {
+    let (step, image, title, caption, label) = scene
+    let source = URL(fileURLWithPath: "docs/images/\(image).png")
+    guard let png = CGImageSourceCreateWithURL(source as CFURL, nil),
+          let panel = CGImageSourceCreateImageAtIndex(png, 0, nil) else { fatalError("Cannot load \(source)") }
+    let context = CGContext(data: nil, width: 1120, height: 720, bitsPerComponent: 8, bytesPerRow: 0,
                             space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
     NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
-    let accent = i == 3 ? NSColor(srgbRed: 0.77, green: 0.31, blue: 0.06, alpha: 1) : green
-    NSColor(srgbRed: 0.94, green: 0.96, blue: 0.97, alpha: 1).setFill()
-    context.fill(CGRect(x: 0, y: 0, width: 960, height: 560))
-    draw("DocFlow", x: 54, y: 478, size: 28, color: ink, bold: true)
-    draw("FICTIONAL FILES    /    LOCAL TEST", x: 642, y: 486, size: 15, color: gray, bold: true)
-    for (j, step) in steps.enumerated() {
-        let color = i == j ? accent : gray
-        draw("0\(j + 1)   " + step[0], x: 56 + j * 175, y: 416, size: 18, color: color, bold: i == j)
-        (i == j ? accent : gray.withAlphaComponent(0.2)).setFill()
-        context.fill(CGRect(x: 56 + j * 175, y: 400, width: 148, height: 4))
+    let accent = step == "Conflict" ? NSColor(srgbRed: 0.69, green: 0.28, blue: 0.04, alpha: 1) : teal
+    NSColor(srgbRed: 0.94, green: 0.97, blue: 0.99, alpha: 1).setFill()
+    context.fill(CGRect(x: 0, y: 0, width: 1120, height: 720))
+    draw("DocFlow   /   Quick Organise", y: 628, size: 24, color: ink, bold: true)
+    draw("0\(i + 1)    \(step.uppercased())", y: 493, size: 18, color: accent, bold: true)
+    draw(title, y: 418, size: 48, color: ink, bold: true)
+    draw(caption, y: 329, size: 25, color: gray)
+    draw(label, y: 224, size: 18, color: gray)
+    draw(steps[i][3], y: 182, size: 25, color: accent, bold: true)
+    for j in steps.indices {
+        (j <= i ? accent : gray.withAlphaComponent(0.2)).setFill()
+        context.fill(CGRect(x: 60 + j * 96, y: 70, width: 86, height: 5))
     }
-    NSColor.white.setFill()
-    NSBezierPath(roundedRect: NSRect(x: 54, y: 60, width: 852, height: 305), xRadius: 22, yRadius: 22).fill()
-    draw(row[1], x: 92, y: 283, size: 36, color: ink, bold: true)
-    draw(row[2], x: 94, y: 222, size: 23, color: gray)
-    draw(i == 3 ? "!" : "→", x: 93, y: 165, size: 28, color: accent, bold: true)
-    draw(row[3], x: 138, y: 167, size: 24, color: accent, bold: true)
-    draw(row[4], x: 94, y: 98, size: 19, color: gray)
+    context.interpolationQuality = .high
+    context.saveGState()
+    context.setShadow(offset: CGSize(width: 0, height: -7), blur: 24, color: ink.withAlphaComponent(0.16).cgColor)
+    context.draw(panel, in: CGRect(x: 618, y: 360 - panel.height / 4, width: panel.width / 2, height: panel.height / 2))
+    context.restoreGState()
+    if step == "Approve" || step == "Undo" {
+        let button = step == "Approve" ? NSRect(x: 927, y: 138, width: 105, height: 34)
+                                       : NSRect(x: 963, y: 108, width: 67, height: 34)
+        let outline = NSBezierPath(roundedRect: button, xRadius: 10, yRadius: 10)
+        outline.lineWidth = 3
+        accent.setStroke()
+        outline.stroke()
+    }
     CGImageDestinationAddImage(gif, context.makeImage()!, [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFDelayTime: 3.3]] as CFDictionary)
     NSGraphicsContext.current = nil
 }
